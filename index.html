@@ -18,7 +18,7 @@ input{font:700 16px Fredoka,system-ui;width:4.5em;text-transform:uppercase;borde
 <div id="ui">
 <h1>Poop Sandbox</h1>
 <p>In VR, push off the world with your hands to move. Grip to grab, let go to throw, press it on things to smear, and bring it to your mouth three times to eat it.</p>
-<p>On a computer, click the world, then use WASD and Space. Hold the mouse to grab, release to throw, press E to eat. P poops, B slaps your belly, right mouse rubs it on yourself. In VR, A or X poops. A mirror stands to your right.</p>
+<p>On a computer, click the world, then use WASD and Space. Hold the mouse to grab, release to throw, press E to eat. P poops, B slaps your belly, right mouse rubs it on yourself. In VR, A or X poops. Grab it with both hands and pull to stretch it apart (PC: hold R while carrying it). A mirror stands to your right.</p>
 <button id="vr" disabled>Enter VR</button>
 <div><button id="host">Host room</button> <input id="code" maxlength="4" placeholder="CODE"> <button id="join">Join</button></div><p id="net">Playing solo.</p>
 </div>
@@ -379,16 +379,16 @@ const headW=V(0,1,0), headQ=new THREE.Quaternion();
 const buzz=(h,s,ms)=>h.pad?.hapticActuators?.[0]?.pulse?.(s,ms);
 
 // a lumpy, creased log; end<1 leaves a scalloped bite face
-function logGeo(seed,end){
+function logGeo(seed,end,start=0){
   const S=44,N=20,pos=[],uv=[],idx=[];
   const path=s=>V(Math.sin(s*4+seed)*.012,Math.sin(s*7+seed)*.004,(s-.5)*.13);
-  for(let i=0;i<=S;i++){const s=end*i/S; for(let j=0;j<=N;j++){
+  for(let i=0;i<=S;i++){const s=start+(end-start)*i/S; for(let j=0;j<=N;j++){
     const a=j/N*6.2832, lump=1+.09*Math.sin(3*a+23*s+seed)+.06*Math.sin(5*a-31*s)+.04*Math.sin(9*a+57*s)-.12*Math.pow(Math.abs(Math.cos(s*14+seed)),12);
     let r=.031*Math.pow(Math.sin(Math.PI*(.015+.97*s)),.4)*lump, z=0;
-    if(end<1&&i===S){r*=1+.14*Math.sin(7*a); z=.007*Math.sin(7*a)}
+    if((end<1&&i===S)||(start>0&&!i)){r*=1+.14*Math.sin(7*a); z=.007*Math.sin(7*a)}
     const c=path(s); pos.push(c.x+Math.cos(a)*r,c.y+Math.sin(a)*r,c.z+z); uv.push(j/N*2,s*3)}}
   for(let i=0;i<S;i++) for(let j=0;j<N;j++){const p=i*(N+1)+j,q=p+N+1; idx.push(p,p+1,q,p+1,q+1,q)}
-  for(const [row,s,d] of [[0,0,.004],[S,end,end<1?-.014:.004]]){
+  for(const [row,s,d] of [[0,start,start>0?-.012:.004],[S,end,end<1?-.014:.004]]){
     const c=path(s), k=pos.length/3; pos.push(c.x,c.y,c.z+(row?d:-d)); uv.push(.5,s*3);
     for(let j=0;j<N;j++){const p=row*(N+1)+j; row?idx.push(p,p+1,k):idx.push(p+1,p,k)}
   }
@@ -398,24 +398,30 @@ function logGeo(seed,end){
 }
 const poops=Array.from({length:CFG.max},(_,i)=>{
   const seed=i*7.3, g=new THREE.Group(), m=new THREE.Mesh(logGeo(seed,1),poopMat); m.castShadow=true; g.add(m); g.visible=false; scene.add(g);
-  return {id:i,owner:'solo',corn:false,g,m,seed,v:V(),spin:V(),holder:null,size:1,squash:0,bites:0,splatAt:0,biteAt:0,dripAt:0,last:null,age:0,stuck:0,br:null};
+  const m2=new THREE.Mesh(new THREE.BufferGeometry(),poopMat); m2.castShadow=true; m2.visible=false; g.add(m2);
+  return {id:i,owner:'solo',corn:false,a:0,b:1,st:-1,snaps:0,puller:null,m2,g,m,seed,v:V(),spin:V(),holder:null,size:1,squash:0,bites:0,splatAt:0,biteAt:0,dripAt:0,last:null,age:0,stuck:0,br:null};
 });
 const nearest=p=>{let best=null,d=.22; for(const o of poops) if(o.g.visible){const k=o.g.position.distanceTo(p); if(k<d){d=k;best=o}} return best};
 function stopSmear(o){ if(o.holder?.smear) o.holder.smear.g.gain.value=0; o.last=null }
 function grab(o,h){
+  if(o.holder&&o.holder!==h&&hands.includes(o.holder)&&!o.puller&&(o.b-o.a)*(1-o.bites*.3)>.24){ // second hand: start pulling
+    stopSmear(o); o.puller=h; o.d0=o.holder.pos.distanceTo(h.pos); o.st=0; o.snaps=0; shape(o);
+    fx('snd','squish',h.pos); h.dirt=1; buzz(h,.5,80); return;
+  }
   if(o.holder){stopSmear(o); o.holder.held=null}
   o.holder=h; o.biteAt=now+CFG.biteCooldown; o.dripAt=now+1;
-  o.owner=myId; send({t:'own',id:o.id,o:myId}); o.stuck=0; h.dirt=1; play('grab',h.pos); play('squish',h.pos); buzz(h,.4,60);
+  o.owner=myId; send({t:'own',id:o.id,o:myId}); if(o.st>=0){o.st=-1; shape(o)} o.stuck=0; h.dirt=1; play('grab',h.pos); play('squish',h.pos); buzz(h,.4,60);
 }
-function release(o,v){
+function release(o,v,h){
+  if(o.puller){if(h===o.holder) o.holder=o.puller; endPull(o); return}
   stopSmear(o); o.holder=null; o.v.copy(v);
   o.spin.set(R(-1,1),R(-1,1),R(-1,1)).multiplyScalar(v.length()*CFG.spin);
   play('throw',o.g.position);
 }
-function remove(o){ if(o.g.visible&&o.owner===myId) send({t:'rm',id:o.id}); stopSmear(o); if(o.holder) o.holder.held=null; o.holder=null; o.g.visible=false }
+function remove(o){ if(o.g.visible&&o.owner===myId) send({t:'rm',id:o.id}); stopSmear(o); if(o.puller){o.puller.held=null; endPull(o)} if(o.holder) o.holder.held=null; o.holder=null; o.g.visible=false }
 function spawn(o){
   remove(o); o.owner=myId; send({t:'own',id:o.id,o:myId}); o.corn=false; o.g.visible=true; o.g.position.copy(SPOT); o.g.quaternion.identity();
-  o.v.set(0,0,0); o.spin.set(0,0,0); o.size=1; o.squash=0; o.bites=0; o.age=now; o.stuck=0; o.m.geometry.dispose(); o.m.geometry=logGeo(o.seed,1); kernels(o);
+  o.v.set(0,0,0); o.spin.set(0,0,0); o.size=1; o.squash=0; o.bites=0; o.age=now; o.stuck=0; o.a=0; o.b=1; o.st=-1; shape(o);
 }
 function updatePoop(o,dt){
   o.squash=Math.max(0,o.squash-dt);
@@ -466,11 +472,12 @@ function updatePoop(o,dt){
     if(p.y<-5) remove(o);
     return;
   }
+  if(o.puller) return pull(o,dt);
   const f=1-Math.exp(-40*dt);
   p.lerp(V(-.045*h.side,0,-.03).applyQuaternion(h.mesh.quaternion).add(h.mesh.position),f); o.g.quaternion.slerp(h.mesh.quaternion,f);
   const mouth=V(0,-.08,-.07).applyQuaternion(headQ).add(headW);
   if(now>o.biteAt&&(renderer.xr.isPresenting?p.distanceTo(mouth)<.17:keys.KeyE)){
-    o.biteAt=now+CFG.biteCooldown; o.squash=.15; if(++o.bites<3){o.m.geometry.dispose(); o.m.geometry=logGeo(o.seed,1-o.bites*.3); kernels(o)}
+    o.biteAt=now+CFG.biteCooldown; o.squash=.15; if(++o.bites<3) shape(o);
     buzz(h,.9,120); play('chomp',mouth); play('chomp',mouth,.6,false,.3); play('chomp',mouth,.4,false,.6);
     for(let i=0;i<5;i++) drop(mouth,V(R(-1,1),R(0,1),R(-1,1)));
     if(o.bites>=3){play('gulp',mouth,1,false,.25); if(CFG.burp) play('burp',mouth,1,false,.7); remove(o)}
@@ -505,12 +512,18 @@ function dispense(dt){
 
 /* ---------- body smears, corn, farts, pooping ---------- */
 const cornMat=new THREE.MeshStandardMaterial({color:0xf0c12e,roughness:.35}), kernelGeo=new THREE.SphereGeometry(1,8,6).scale(1,.75,1.2);
-function kernels(o){
-  o.m.clear(); if(!o.corn) return;
-  for(let i=0;i<14;i++){
-    const z=(i/13-.5)*.1, a=i*2.4; if(Math.abs(z)>.055-o.bites*.015) continue;
-    const k=new THREE.Mesh(kernelGeo,cornMat); k.scale.setScalar(.006); k.position.set(Math.cos(a)*.029,Math.sin(a)*.029,z); k.rotation.set(i,i*2,i*3); o.m.add(k);
+function kernels(o,m,len){
+  m.clear(); if(!o.corn) return;
+  for(let i=0,n=Math.round(len*110);i<n;i++){
+    const z=(i/(n-1||1)-.5)*len*.8, a=i*2.4, k=new THREE.Mesh(kernelGeo,cornMat);
+    k.scale.setScalar(.006); k.position.set(Math.cos(a)*.029,Math.sin(a)*.029,z); k.rotation.set(i,i*2,i*3); m.add(k);
   }
+}
+function shape(o){ // rebuild for the slice [a,b], bites, and whether it is being pulled
+  const end=o.a+(o.b-o.a)*(1-o.bites*.3), pulling=o.st>=0, cut1=pulling?(o.a+end)/2:end;
+  o.m.geometry.dispose(); o.m.geometry=logGeo(o.seed,cut1,o.a); kernels(o,o.m,(cut1-o.a)*.13);
+  o.m.position.set(0,0,0); o.m2.visible=pulling;
+  if(pulling){o.m2.geometry.dispose(); o.m2.geometry=logGeo(o.seed,end,cut1); kernels(o,o.m2,(end-cut1)*.13)}
 }
 function touch(av,p,reach,skip){ // nearest body surface to p
   let best=null, bd=reach;
@@ -550,7 +563,7 @@ function poopNow(){
   if(now<nextPoop) return;
   const o=poops.find(o=>!o.g.visible)||poops.find(o=>!o.holder&&o.owner===myId); if(!o) return;
   nextPoop=now+5; fx('fart',myId); fx('snd','squish',me.butt);
-  spawn(o); o.corn=Math.random()<.4; kernels(o);
+  spawn(o); o.corn=Math.random()<.4; shape(o);
   o.g.position.copy(me.butt); o.g.quaternion.copy(me.turn); o.v.set(0,-.3,.5).applyQuaternion(me.turn);
 }
 function bodyActions(dt){
@@ -565,6 +578,62 @@ function bodyActions(dt){
       if(o&&o.owner===myId){o.size-=.012; if(o.size<.35) remove(o)}
     }
   });
+}
+
+/* ---------- cheese pull ---------- */
+const strings=new THREE.InstancedMesh(new THREE.CylinderGeometry(1,1,1,6,1,true),poopMat,900), knot=new THREE.Object3D();
+strings.frustumCulled=false; strings.castShadow=true; scene.add(strings);
+function strand(a,b,r){
+  const d=b.clone().sub(a), len=d.length(); if(strings.count>=900||len<1e-5) return;
+  knot.position.copy(a).addScaledVector(d,.5); knot.scale.set(r,len*1.15,r); knot.quaternion.setFromUnitVectors(UP,d.divideScalar(len)); knot.updateMatrix();
+  strings.setMatrixAt(strings.count++,knot.matrix);
+}
+function drawStretch(o){ // halves move apart with gooey strands sagging between them
+  if(o.st<0) return;
+  const end=o.a+(o.b-o.a)*(1-o.bites*.3), mid=(o.a+end)/2, q=o.g.quaternion;
+  o.m.position.z=-((mid-o.a)*.065*o.size+o.st/2); o.m2.position.z=(end-mid)*.065*o.size+o.st/2; o.m2.scale.copy(o.m.scale);
+  const dir=V(0,0,1).applyQuaternion(q), side=V(1,0,0).applyQuaternion(q), up=V(0,1,0).applyQuaternion(q);
+  for(let k=0;k<11;k++){
+    const f=(k*.618)%1, ang=k*2.4, rr=k?.023*o.size*Math.sqrt((k*.37)%1):0;
+    const at=e=>o.g.position.clone().addScaledVector(dir,e*o.st/2).addScaledVector(side,Math.cos(ang+e*.5)*rr).addScaledVector(up,Math.sin(ang+e*.5)*rr);
+    const a=at(-1), b=at(1), snap=k?.32*(.35+.65*f):.32, r=(k?.0025+.0045*f:.017)*o.size, thin=Math.min(1,o.st/snap);
+    if(o.st<snap){
+      let prev=a;
+      for(let i=1;i<=9;i++){
+        const t=i/9, pt=a.clone().lerp(b,t), hang=4*t*(1-t);
+        pt.y-=hang*o.st*(.1+.4*f); pt.addScaledVector(side,Math.sin(t*11+k)*.004*hang);
+        strand(prev,pt,r*(1-.82*thin*Math.sin(Math.PI*(t-.055)))); prev=pt;
+      }
+    } else for(const [e,way] of [[a,1],[b,-1]]){ // snapped ends dangle
+      const tip=e.clone().addScaledVector(dir,way*.012); tip.y-=.02+.03*f; strand(e,tip,r*.45);
+    }
+  }
+}
+function endPull(o){
+  if(!o.puller) return;
+  o.puller=null; o.st=-1; if(o.holder?.smear) o.holder.smear.g.gain.value=0; shape(o);
+}
+function pull(o,dt){
+  const A=o.holder, B=o.puller, gap=B.pos.clone().sub(A.pos), len=gap.length();
+  o.g.position.copy(A.pos).lerp(B.pos,.5);
+  if(len>.001) o.g.quaternion.setFromUnitVectors(V(0,0,1),gap.divideScalar(len));
+  const st=Math.max(0,len-o.d0), rate=Math.abs(st-o.st)/dt; o.st=st;
+  if(A.smear){A.smear.g.gain.value=Math.min(1,rate*2); place(A.smear.p,o.g.position)}
+  if(rate>.05){buzz(A,Math.min(1,st*2.5),20); buzz(B,Math.min(1,st*2.5),20)}
+  const snaps=Math.floor(st/.035); if(snaps>o.snaps){o.snaps=snaps; fx('snd','drip',o.g.position)}
+  if(Math.random()<dt*st*8) drop(o.g.position,V());
+  if(st>.32) split(o);
+}
+function split(o){
+  const B=o.puller, end=o.a+(o.b-o.a)*(1-o.bites*.3), mid=(o.a+end)/2;
+  const t=poops.find(t=>!t.g.visible)||poops.find(t=>t!==o&&!t.holder&&t.owner===myId); if(!t) return;
+  const dir=V(0,0,1).applyQuaternion(o.g.quaternion), c=o.g.position.clone(), out=o.st/2;
+  endPull(o);
+  spawn(t); t.corn=o.corn; t.size=o.size; t.a=mid; t.b=end; shape(t);
+  t.g.position.copy(c).addScaledVector(dir,out+(end-mid)*.065*o.size); t.g.quaternion.copy(o.g.quaternion); B.held=t; grab(t,B);
+  o.b=mid; o.bites=0; shape(o); o.g.position.copy(c).addScaledVector(dir,-out-(mid-o.a)*.065*o.size);
+  for(let i=0;i<6;i++) drop(c.clone().addScaledVector(dir,R(-out,out)),V(R(-.3,.3),R(-.2,.4),R(-.3,.3)));
+  fx('snd','squish',c); fx('snd','splat',c); buzz(o.holder,1,90); buzz(B,1,90);
 }
 
 /* ---------- multiplayer: peer to peer (PeerJS); the host relays between players ---------- */
@@ -594,10 +663,10 @@ function receive(id,m){
       r.hands.forEach(h=>r.av.g.add(h.mesh)); others.set(id,r);
     }
     r.s=m;
-    for(const [i,p,q,size,bites,corn] of m.p){
+    for(const [i,p,q,size,bites,corn,a,b,st] of m.p){
       const o=poops[i]; if(o.holder||(o.owner&&o.owner!==id)) continue;
       o.owner=id; if(!o.g.visible){o.g.visible=true; o.g.position.set(...p)}
-      if(o.bites!==bites||o.corn!==corn){o.bites=bites; o.corn=corn; o.m.geometry.dispose(); o.m.geometry=logGeo(o.seed,1-bites*.3); kernels(o)}
+      const changed=o.bites!==bites||o.corn!==corn||o.a!==a||o.b!==b||(o.st>=0)!==(st>=0); o.bites=bites; o.corn=corn; o.a=a; o.b=b; o.st=st; if(changed) shape(o);
       o.size=size; o.net={p:V(...p),q:new THREE.Quaternion(...q)};
     }
   }
@@ -605,6 +674,7 @@ function receive(id,m){
   else if(m.t==='bye') leave(m.id);
   else{
     const o=poops[m.id];
+    if(o.puller){o.puller.held=null; endPull(o)}
     if(o.holder){stopSmear(o); o.holder.held=null; o.holder=null}
     if(m.t==='own') o.owner=m.o; else o.g.visible=false;
   }
@@ -637,7 +707,7 @@ function sync(dt){
   if(conns.length&&now-sentAt>.05){
     sentAt=now;
     send({t:'s',h:[arr(headW),quat(headQ)],k:hands.map(h=>[arr(h.mesh.position),quat(h.mesh.quaternion),h.curl,h.dirt]),
-      p:poops.filter(o=>o.g.visible&&o.owner===myId).map(o=>[o.id,arr(o.g.position),quat(o.g.quaternion),o.size,o.bites,o.corn])});
+      p:poops.filter(o=>o.g.visible&&o.owner===myId).map(o=>[o.id,arr(o.g.position),quat(o.g.quaternion),o.size,o.bites,o.corn,o.a,o.b,+o.st.toFixed(3)])});
   }
   const k=Math.min(1,dt*15);
   for(const r of others.values()){
@@ -707,7 +777,7 @@ function track(h){ // throw velocity from a short position history
 }
 function grip(h,down){
   if(down&&!h.grip){h.held=nearest(h.pos); if(h.held) grab(h.held,h)}
-  if(!down&&h.grip&&h.held){release(h.held,h.vel); h.held=null}
+  if(!down&&h.grip&&h.held){release(h.held,h.vel,h); h.held=null}
   h.grip=down;
 }
 function readXR(frame){
@@ -724,7 +794,7 @@ function readXR(frame){
   }
   return true;
 }
-const keys={}; let mouse=false, rmouse=false, slapUntil=0;
+const keys={}; let mouse=false, rmouse=false, slapUntil=0, pullT=0;
 const canvas=renderer.domElement;
 addEventListener('keydown',e=>{
   keys[e.code]=true;
@@ -760,6 +830,12 @@ function desktop(dt){
   track(h);
   if(!mouse&&h.grip) h.vel.set(0,1,-7).applyQuaternion(headQ);
   grip(h,mouse);
+  const L=hands[0]; // hold R: the left hand takes the other end and pulls
+  if(keys.KeyR&&h.held){
+    if(!L.held&&h.held.holder===h){pullT=0; L.pos.copy(h.pos); L.held=h.held; grab(h.held,L)}
+    if(L.held){pullT+=dt; L.pos.set(.15-Math.min(pullT*.25,.45),-.15,-.6).applyQuaternion(headQ).add(headW); L.mesh.position.copy(L.pos)}
+  } else if(L.held){release(L.held,V(),L); L.held=null; L.pos.set(0,-9,0)}
+  L.curl=L.held?1:.2;
 }
 
 const btn=document.getElementById('vr'), ui=document.getElementById('ui');
@@ -790,7 +866,9 @@ renderer.setAnimationLoop((ms,frame)=>{
     fall(dt); locomote(dt);
   } else desktop(dt);
   dispense(dt);
-  for(const o of poops) if(o.g.visible) updatePoop(o,dt);
+  strings.count=0;
+  for(const o of poops) if(o.g.visible){updatePoop(o,dt); if(o.g.visible) drawStretch(o)}
+  strings.instanceMatrix.needsUpdate=true;
   updateGoo(dt); dry(); me.update(headW,headQ,hands,dt); bodyActions(dt); sync(dt);
   sun.position.set(5,10,3).add(headW); sun.target.position.copy(headW);
   const ear=ac?.listener;
