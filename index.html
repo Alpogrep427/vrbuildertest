@@ -17,14 +17,17 @@ button:disabled{opacity:.5}
 <div id="ui">
 <h1>Poop Sandbox</h1>
 <p>In VR, push off the world with your hands to move. Grip to grab, let go to throw, press it on things to smear, and bring it to your mouth three times to eat it.</p>
-<p>On a computer, click the world, then use WASD and Space. Hold the mouse to grab, release to throw, press E to eat.</p>
+<p>On a computer, click the world, then use WASD and Space. Hold the mouse to grab, release to throw, press E to eat. A mirror stands to your right.</p>
 <button id="vr" disabled>Enter VR</button>
 </div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <script type="module">
-import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+import * as THREE from 'three';
+import {Reflector} from 'three/addons/objects/Reflector.js';
 
 const CFG={max:8,refill:1.5,splatCooldown:.4,biteCooldown:.7,spin:3,smearCost:.12,burp:true};
-const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z), R=(a,b)=>a+Math.random()*(b-a);
+let rng=Math.random;
+const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z), R=(a,b)=>a+rng()*(b-a);
 let now=0, fresh=true, grounded=false, ac;
 
 const renderer=new THREE.WebGLRenderer({antialias:true});
@@ -36,20 +39,49 @@ const scene=new THREE.Scene(); scene.background=new THREE.Color(0x8cccff);
 const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.03,100);
 camera.rotation.order='YXZ'; camera.position.y=1;
 const rig=new THREE.Group(); rig.add(camera); scene.add(rig);
-scene.add(new THREE.HemisphereLight(0xffffff,0x557744,2.2));
-const sun=new THREE.DirectionalLight(0xffffff,1.4); sun.position.set(5,10,3); scene.add(sun);
+scene.add(new THREE.HemisphereLight(0xffffff,0x557744,.7));
+const sun=new THREE.DirectionalLight(0xfff2dd,2.2); sun.position.set(5,10,3); scene.add(sun);
 onresize=()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)};
 const brown=new THREE.MeshStandardMaterial({color:0x7a4418,roughness:.25});
 
+/* ---------- realism: lighting, sky, surface textures ---------- */
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+sun.castShadow=true; sun.shadow.mapSize.set(1024,1024); sun.shadow.normalBias=.02;
+Object.assign(sun.shadow.camera,{left:-9,right:9,top:9,bottom:-9,far:40}); scene.add(sun.target);
+function canvasTex(w,h,draw){
+  const c=document.createElement('canvas'); c.width=w; c.height=h; draw(c.getContext('2d'),w,h);
+  const t=new THREE.CanvasTexture(c); t.colorSpace=THREE.SRGBColorSpace; t.wrapS=t.wrapT=THREE.RepeatWrapping; t.anisotropy=4; return t;
+}
+function speckle(g,w,h,cols,n,sx,sy){for(let i=0;i<n;i++){g.fillStyle=cols[i%cols.length]; g.globalAlpha=R(.3,.9); g.fillRect(R(0,w),R(0,h),R(1,sx),R(1,sy))} g.globalAlpha=1}
+const sky=canvasTex(1024,512,(g,w,h)=>{
+  const gr=g.createLinearGradient(0,0,0,h);
+  [[0,'#2f6fc4'],[.48,'#cfe6f7'],[.52,'#8a9a70'],[1,'#3f4a30']].forEach(a=>gr.addColorStop(...a));
+  g.fillStyle=gr; g.fillRect(0,0,w,h);
+  for(let c=0;c<24;c++){const x=R(0,w),y=R(60,210); for(let i=0;i<30;i++){
+    const r=R(8,30),px=x+R(-60,60),py=y+R(-10,10),q=g.createRadialGradient(px,py,0,px,py,r);
+    q.addColorStop(0,'rgba(255,255,255,.28)'); q.addColorStop(1,'rgba(255,255,255,0)'); g.fillStyle=q; g.fillRect(px-r,py-r,2*r,2*r)}}
+});
+sky.mapping=THREE.EquirectangularReflectionMapping;
+scene.background=scene.environment=sky; scene.environmentIntensity=.6; scene.fog=new THREE.Fog(0xcfe6f7,22,65);
+const tex={
+  [0x6ccf5a]:canvasTex(256,256,(g,w,h)=>{g.fillStyle='#4a7a32'; g.fillRect(0,0,w,h); speckle(g,w,h,['#2f5a1f','#6a9a42','#8aa850','#3d6b2a','#6b5a36'],5000,3,7)}),
+  [0xc98a4b]:canvasTex(256,256,(g,w,h)=>{g.fillStyle='#9a6a3c'; g.fillRect(0,0,w,h); speckle(g,w,h,['#6e4a28','#b4824e','#845630'],900,60,2); g.fillStyle='#4a2f18'; for(let y=0;y<h;y+=64){g.fillRect(0,y,w,3); g.fillRect(R(0,w),y,3,64)}}),
+  [0x8fa6d9]:canvasTex(256,256,(g,w,h)=>{g.fillStyle='#8b8a86'; g.fillRect(0,0,w,h); speckle(g,w,h,['#6d6c68','#a5a39d','#777570'],3000,5,5); g.fillStyle='#55534f'; for(let y=0;y<4;y++){g.fillRect(0,y*64,w,4); for(let x=y%2*64;x<w;x+=128) g.fillRect(x,y*64,4,64)}})
+};
+const plaster=canvasTex(128,128,(g,w,h)=>{g.fillStyle='#fff'; g.fillRect(0,0,w,h); speckle(g,w,h,['#bbb','#ddd','#999'],1200,3,3)});
+
 /* ---------- world: oriented boxes ---------- */
 const boxes=[], mats={}, cube=new THREE.BoxGeometry(1,1,1);
-const mat=c=>mats[c]??=new THREE.MeshLambertMaterial({color:c});
+const mat=c=>mats[c]??=new THREE.MeshStandardMaterial(tex[c]?{map:tex[c],bumpMap:tex[c],bumpScale:2,roughness:.9}:{map:plaster,bumpMap:plaster,color:c,roughness:.8});
 function box(x,y,z,sx,sy,sz,c,tilt=0,wood=false){
-  const m=new THREE.Mesh(cube,mat(c)); m.position.set(x,y,z); m.scale.set(sx,sy,sz); m.rotation.x=tilt; scene.add(m);
+  const geo=new THREE.BoxGeometry(sx,sy,sz), uv=geo.attributes.uv, dims=[[sz,sy],[sz,sy],[sx,sz],[sx,sz],[sx,sy],[sx,sy]];
+  for(let i=0;i<24;i++) uv.setXY(i,uv.getX(i)*dims[i>>2][0],uv.getY(i)*dims[i>>2][1]);
+  const m=new THREE.Mesh(geo,mat(c)); m.position.set(x,y,z); m.rotation.x=tilt; m.castShadow=m.receiveShadow=true; scene.add(m);
   const h=V(sx/2,sy/2,sz/2);
-  boxes.push({p:m.position,q:m.quaternion,iq:m.quaternion.clone().invert(),h,nh:h.clone().negate(),wood});
+  boxes.push({id:boxes.length,p:m.position,q:m.quaternion,iq:m.quaternion.clone().invert(),h,nh:h.clone().negate(),wood});
 }
-const GRASS=0x6ccf5a, WOOD=0xc98a4b, STONE=0x8fa6d9, PINK=0xff749c, YELLOW=0xffd633;
+const GRASS=0x6ccf5a, WOOD=0xc98a4b, STONE=0x8fa6d9, PINK=0xb5705c, YELLOW=0xc8ad74;
 box(0,-.5,0,40,1,40,GRASS);
 for(const s of[-1,1]){box(s*20,3,0,1,6,41,STONE);box(0,3,s*20,41,6,1,STONE)}
 box(9,1.9,-6,5,.3,5,WOOD,0,true);
@@ -58,11 +90,15 @@ for(let i=0;i<4;i++) box(-9-i%2*2.5,.4+i*.4,-3-i*2,2.2,.8+i*.8,2.2,i%2?YELLOW:PI
 box(0,3,-13,8,6,1,STONE);
 for(let i=0;i<14;i++) box(R(-3.5,3.5),.5+i*.4,-12.35,.6,.14,.35,PINK,0,true);
 for(let i=0;i<12;i++){const s=R(.5,1.8); box(R(-12,12),s/2,R(5,15),s,s,s,i%2?WOOD:YELLOW,0,i%2==1)}
-const leaves=new THREE.IcosahedronGeometry(1.4,0);
+const leafGeo=new THREE.IcosahedronGeometry(.6,2), lp=leafGeo.attributes.position;
+for(let i=0;i<lp.count;i++){const q=V().fromBufferAttribute(lp,i), k=1+.35*Math.sin(q.x*17)*Math.sin(q.y*19)*Math.sin(q.z*23); lp.setXYZ(i,q.x*k,q.y*k,q.z*k)}
+leafGeo.computeVertexNormals();
+const foliage=new THREE.InstancedMesh(leafGeo,new THREE.MeshStandardMaterial({color:0x416b2c,roughness:.95,flatShading:true}),168), o3=new THREE.Object3D();
+foliage.castShadow=true; scene.add(foliage);
 for(let i=0;i<14;i++){
   const a=i*Math.PI/7, x=Math.cos(a)*17, z=Math.sin(a)*17;
   box(x,1.5,z,.6,3,.6,WOOD,0,true);
-  const l=new THREE.Mesh(leaves,mat(0x2a9d4a)); l.position.set(x,3.7,z); scene.add(l);
+  for(let j=0;j<12;j++){o3.position.set(x+R(-1,1),R(3,4.6),z+R(-1,1)); o3.rotation.set(R(0,6),R(0,6),0); o3.scale.setScalar(R(.6,1.2)); o3.updateMatrix(); foliage.setMatrixAt(i*12+j,o3.matrix)}
 }
 const SPOT=V(0,.45,-1);
 box(0,.17,-1,.9,.34,.5,PINK);
@@ -88,7 +124,7 @@ function contact(p,r){
   let hit=null; const n=V();
   for(const b of boxes){
     const d=sd(b,p,n);
-    if(d<r){p.addScaledVector(n,r-d); hit={n:n.clone(),point:p.clone().addScaledVector(n,-r)}}
+    if(d<r){p.addScaledVector(n,r-d); hit={n:n.clone(),point:p.clone().addScaledVector(n,-r),b}}
   }
   return hit;
 }
@@ -100,9 +136,9 @@ function cast(o,r,move){
   let t=0;
   for(let i=0;i<48&&near.length;i++){
     p.copy(o).addScaledVector(dir,t);
-    let min=1e9;
-    for(const b of near){const d=sd(b,p,n); if(d<min){min=d;best.copy(n)}}
-    if(min-r<2e-4&&dir.dot(best)<-1e-4) return {n:best,point:p.addScaledVector(best,-min)};
+    let min=1e9,hb;
+    for(const b of near){const d=sd(b,p,n); if(d<min){min=d;best.copy(n);hb=b}}
+    if(min-r<2e-4&&dir.dot(best)<-1e-4) return {n:best,point:p.addScaledVector(best,-min),b:hb};
     if(t>=len) break;
     t=Math.min(len,t+Math.max(min-r,.005));
   }
@@ -117,12 +153,15 @@ function play(name,pos,vol=1,loop=false,delay=0){
   const s=ac.createBufferSource(), g=ac.createGain(), p=ac.createPanner();
   s.buffer=bank[name][Math.random()*3|0]; s.loop=loop; s.playbackRate.value=R(.9,1.1);
   g.gain.value=vol; place(p,pos);
-  s.connect(g).connect(p).connect(ac.destination); s.start(ac.currentTime+delay);
+  s.connect(g).connect(p).connect(ac.destination); if(!loop) p.connect(ac.verb); s.start(ac.currentTime+delay);
   return {g,p};
 }
 function initAudio(){
   if(ac) return ac.resume();
   ac=new AudioContext();
+  ac.verb=ac.createConvolver(); const ir=ac.createBuffer(2,ac.sampleRate*.6|0,ac.sampleRate), wet=ac.createGain();
+  for(let c=0;c<2;c++){const d=ir.getChannelData(c); for(let i=0;i<d.length;i++) d[i]=R(-1,1)*(1-i/d.length)**4}
+  ac.verb.buffer=ir; wet.gain.value=.15; ac.verb.connect(wet).connect(ac.destination);
   // seconds, start Hz, end Hz, noise mix, low-pass
   const S={grab:[.12,300,500,.2,.3],squish:[.2,180,90,.7,.15],smear:[.8,80,80,1,.08],drip:[.1,700,1400,0,1],throw:[.25,200,200,1,.2],splat:[.35,120,50,.85,.35],chomp:[.15,220,90,.8,.5],gulp:[.25,260,90,.05,1],burp:[.6,110,70,.25,.3],slap:[.1,200,100,.8,.6],wood:[.12,420,380,.25,.5]};
   for(const [name,[len,a,b,mix,lp]] of Object.entries(S)) bank[name]=[0,1,2].map(()=>{
@@ -132,29 +171,95 @@ function initAudio(){
       const u=i/N; ph+=k*(a+(b-a)*u)/ac.sampleRate; y+=lp*(R(-1,1)-y);
       const tone=name==='burp'?(ph%1*2-1)*(1+.5*Math.sin(90*u)):Math.sin(6.283*ph);
       const env=name==='smear'?.5:Math.min(u*12,1)*(1-u)**2;
-      d[i]=env*((1-mix)*tone+mix*y*2.5)*.7;
+      d[i]=env*((1-mix)*tone+mix*y*2.5)*.7*('squish splat smear chomp'.includes(name)?.25+Math.abs(Math.sin(i*.002+4*Math.sin(i*.0005))):1);
     }
     return buf;
   });
   for(const h of hands) h.smear=play('smear',h.pos,0,true);
 }
 
-/* ---------- goo: one instanced mesh for every streak, splat and puddle ---------- */
-const MAX=1500, goo=new THREE.InstancedMesh(new THREE.CircleGeometry(1,10),brown,MAX);
-goo.count=0; goo.frustumCulled=false; scene.add(goo);
-const dummy=new THREE.Object3D(), Z=V(0,0,1);
-let gi=0;
-function stamp(p,n,r){
-  dummy.position.copy(p).addScaledVector(n,R(.004,.009));
-  dummy.quaternion.setFromUnitVectors(Z,n); dummy.rotateZ(R(0,6.3));
-  dummy.scale.set(r*R(.8,1.2),r*R(.8,1.2),1); dummy.updateMatrix();
-  goo.setMatrixAt(gi++%MAX,dummy.matrix);
-  goo.count=Math.min(gi,MAX); goo.instanceMatrix.needsUpdate=true;
+/* ---------- goo: wet paint layers on every surface face, made on demand ---------- */
+const PPM=256, tiles=new Map(), BROWNS=['#3a1e08','#4d2b0d','#5e3812','#6f4a1c','#2c1606'];
+const pick=()=>BROWNS[rng()*BROWNS.length|0];
+const line=(g,a,b,c,d)=>{g.beginPath(); g.moveTo(a,b); g.lineTo(c,d); g.stroke()};
+function face(b,p,normal){
+  const n=normal.clone().applyQuaternion(b.iq), x=Math.abs(n.x), y=Math.abs(n.y), z=Math.abs(n.z);
+  if(x>y&&x>z) n.set(Math.sign(n.x),0,0); else if(y>z) n.set(0,Math.sign(n.y),0); else n.set(0,0,Math.sign(n.z));
+  const up=n.y?V(0,0,-n.y):V(0,1,0), right=up.clone().cross(n);
+  const half=a=>Math.abs(a.x)*b.h.x+Math.abs(a.y)*b.h.y+Math.abs(a.z)*b.h.z;
+  const hr=half(right), hu=half(up), l=p.clone().sub(b.p).applyQuaternion(b.iq);
+  return {b,n,up,right,hr,hu,depth:half(n),u:l.dot(right)+hr,v:l.dot(up)+hu,key:b.id+'|'+n.x+n.y+n.z};
+}
+function paint(f,r,draw){
+  const W=2*f.hr, H=2*f.hu, seed=1+Math.floor(Math.random()*2e9);
+  for(let i=Math.max(0,Math.floor(f.u-r));i<=Math.floor(Math.min(f.u+r,W-.001));i++)
+  for(let j=Math.max(0,Math.floor(f.v-r));j<=Math.floor(Math.min(f.v+r,H-.001));j++){
+    const key=f.key+'|'+i+','+j; let t=tiles.get(key);
+    if(!t){
+      const w=Math.min(1,W-i), h=Math.min(1,H-j), c=document.createElement('canvas');
+      c.width=Math.ceil(w*PPM); c.height=Math.ceil(h*PPM);
+      const map=new THREE.CanvasTexture(c); map.colorSpace=THREE.SRGBColorSpace; map.generateMipmaps=false; map.minFilter=THREE.LinearFilter;
+      const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshStandardMaterial({map,bumpMap:map,bumpScale:4,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-4}));
+      m.position.copy(f.n).multiplyScalar(f.depth+.002).addScaledVector(f.right,i+w/2-f.hr).addScaledVector(f.up,j+h/2-f.hu).applyQuaternion(f.b.q).add(f.b.p);
+      m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(f.right,f.up,f.n)).premultiply(f.b.q);
+      m.receiveShadow=true; scene.add(m);
+      t={m,map,g:c.getContext('2d'),i,j,h,wet:now}; tiles.set(key,t);
+      if(tiles.size>120){const [k,old]=tiles.entries().next().value; scene.remove(old.m); old.map.dispose(); old.m.geometry.dispose(); old.m.material.dispose(); tiles.delete(k)}
+    }
+    let s=seed; rng=()=>(s=s*48271%2147483647)/2147483647; // same shape on every tile it crosses
+    t.g.save(); t.g.translate(-t.i*PPM,(t.j+t.h)*PPM); draw(t.g); t.g.restore();
+    rng=Math.random; t.map.needsUpdate=true; t.wet=now;
+  }
+}
+function dry(){ for(const t of tiles.values()){const age=now-t.wet; t.m.material.roughness=Math.min(.8,.15+age*.015); t.m.material.color.setScalar(Math.max(.7,1-age*.006))} }
+function blob(g,x,y,r){
+  g.globalAlpha=1; g.fillStyle=pick(); g.beginPath();
+  for(let k=0;k<14;k++){const a=k*.449, d=r*R(.7,1.25); g[k?'lineTo':'moveTo'](x+Math.cos(a)*d,y+Math.sin(a)*d)}
+  g.fill();
+  for(let k=0;k<r;k++){g.fillStyle=pick(); g.beginPath(); g.arc(x+R(-r,r)*.65,y+R(-r,r)*.65,R(1,2+r*.14),0,7); g.fill()}
+}
+function dab(b,p,n,r){const f=face(b,p,n); paint(f,r*1.5,g=>blob(g,f.u*PPM,-f.v*PPM,r*PPM))}
+function splat(p,n,r,v,b){
+  const f=face(b,p,n), vx=v.dot(f.right.clone().applyQuaternion(b.q)), vy=v.dot(f.up.clone().applyQuaternion(b.q));
+  const dir=Math.atan2(-vy,vx), skew=Math.min(1,Math.hypot(vx,vy)/5), r0=r*PPM, x=f.u*PPM, y=-f.v*PPM;
+  paint(f,r*5,g=>{
+    blob(g,x,y,r0); g.lineCap='round';
+    for(let k=0;k<22;k++){
+      const a=rng()<skew?dir+R(-.5,.5):R(0,6.3), len=r0*R(1,2.4)*(1+skew*rng()), x2=x+Math.cos(a)*len, y2=y+Math.sin(a)*len;
+      g.globalAlpha=.9; g.strokeStyle=pick(); g.lineWidth=R(1,r0*.22); line(g,x,y,x2,y2);
+      blob(g,x2+R(-6,6),y2+R(-6,6),R(1.5,r0*.2));
+    }
+  });
+}
+const bristles=()=>Array.from({length:18},()=>({o:R(-1,1),w:R(1,4),c:pick(),a:R(.35,1),need:rng()}));
+function stroke(hit,from,to,width,load,br,moved){
+  const f=face(hit.b,to,hit.n), f0=face(hit.b,from,hit.n), w=width*PPM;
+  const x0=f0.u*PPM, y0=-f0.v*PPM, x1=f.u*PPM, y1=-f.v*PPM, L=Math.hypot(x1-x0,y1-y0)||1, px=(y0-y1)/L, py=(x1-x0)/L;
+  paint(f,width*1.5+moved,g=>{
+    g.lineCap='round'; g.globalAlpha=.3*load; g.strokeStyle='#4a290c'; g.lineWidth=w*1.7; line(g,x0,y0,x1,y1);
+    for(const q of br){
+      if(q.need>load+.2) continue; // streaks run dry as the lump is used up
+      const o=q.o*w+R(-1,1); g.globalAlpha=q.a*Math.min(1,load+.2); g.strokeStyle=q.c; g.lineWidth=q.w*(.4+load);
+      line(g,x0+px*o,y0+py*o,x1+px*o,y1+py*o);
+    }
+    if(rng()<.15) blob(g,x1+R(-w,w),y1+R(-w,w),R(2,6)*load);
+  });
+}
+function handprint(c,dirt,fwd,side){
+  const f=face(c.b,c.point,c.n), a=Math.atan2(fwd.dot(f.right.clone().applyQuaternion(c.b.q)),fwd.dot(f.up.clone().applyQuaternion(c.b.q)));
+  paint(f,.2,g=>{
+    g.translate(f.u*PPM,-f.v*PPM); g.rotate(a); if(side>0) g.scale(-1,1);
+    g.fillStyle='#4a290c'; g.globalAlpha=Math.min(.85,dirt);
+    const oval=(x,y,rx,ry,t=0)=>{g.beginPath(); g.ellipse(x,y,rx,ry,t,0,7); g.fill()};
+    oval(0,0,11,13); oval(-10,-20,3,7,-.25); oval(-3,-24,3,8); oval(4,-23,3,8,.1); oval(10,-18,2.6,6,.3); oval(16,-2,3.5,7,.9);
+  });
 }
 const runs=[];
-function run(p,n){ if(runs.length<16&&Math.abs(n.y)<.5) runs.push({p:p.clone(),last:p.clone(),n:n.clone(),t:R(1,3)}) }
-const ball=r=>new THREE.SphereGeometry(r,10,8), dropGeo=ball(.016);
-const drops=Array.from({length:24},()=>{const m=new THREE.Mesh(dropGeo,brown); m.visible=false; scene.add(m); return {m,v:V(),t:0,hang:null}});
+function run(p,n,b){ if(runs.length<8&&Math.abs(n.y)<.5) runs.push({p:p.clone(),last:p.clone(),n:n.clone(),b,t:R(1.5,4),w:R(2,6)}) }
+const mottled=canvasTex(128,128,(g,w,h)=>{g.fillStyle='#5a3514'; g.fillRect(0,0,w,h); speckle(g,w,h,['#3b2008','#74491d','#4a2a0e','#866030','#2a1505'],1500,7,4)});
+const poopMat=new THREE.MeshPhysicalMaterial({map:mottled,bumpMap:mottled,bumpScale:5,roughness:.45,clearcoat:.7,clearcoatRoughness:.2});
+const ball=r=>new THREE.SphereGeometry(r,14,10), dropGeo=ball(.012);
+const drops=Array.from({length:24},()=>{const m=new THREE.Mesh(dropGeo,poopMat); m.visible=false; scene.add(m); return {m,v:V(),t:0,hang:null}});
 function drop(p,v,hang=null){
   const d=drops.find(d=>!d.m.visible); if(!d) return;
   d.m.visible=true; d.m.position.copy(p); d.v.copy(v); d.t=0; d.hang=hang;
@@ -163,44 +268,122 @@ function updateGoo(dt){
   for(const d of drops){
     if(!d.m.visible) continue;
     d.t+=dt;
-    if(d.hang&&d.hang.g.visible&&d.t<.6){ // dangle and stretch before letting go
-      const s=d.t/.6; d.m.position.copy(d.hang.g.position); d.m.position.y-=.05+.05*s; d.m.scale.set(1,1+2*s,1); continue;
+    if(d.hang&&d.hang.g.visible&&d.t<.6){
+      const k=d.t/.6; d.m.position.copy(d.hang.g.position); d.m.position.y-=.04+.05*k; d.m.scale.set(1,1+2*k,1); continue;
     }
     d.m.scale.set(1,1,1); d.v.y-=9.8*dt; d.m.position.addScaledVector(d.v,dt);
-    const c=contact(d.m.position,.016);
-    if(c){stamp(c.point,c.n,.04); play('drip',c.point,.5); d.m.visible=false}
+    const c=contact(d.m.position,.012);
+    if(c){dab(c.b,c.point,c.n,R(.012,.024)); play('drip',c.point,.5); d.m.visible=false}
     else if(d.t>5) d.m.visible=false;
   }
   for(let i=runs.length-1;i>=0;i--){
-    const r=runs[i]; r.t-=dt; r.p.y-=.08*dt;
-    if(r.p.distanceTo(r.last)>.012){
-      if(boxes.some(b=>sd(b,r.p,tn)<.01)){stamp(r.p,r.n,.016); r.last.copy(r.p)} else r.t=0;
+    const r=runs[i]; r.t-=dt; r.p.y-=.04*r.t*dt;
+    const on=sd(r.b,r.p,tn)<.012, end=r.t<=0||!on;
+    if(on&&(end||r.p.distanceTo(r.last)>.008)){
+      const f=face(r.b,r.p,r.n), f0=face(r.b,r.last,r.n);
+      paint(f,.03,g=>{g.lineCap='round'; g.globalAlpha=.85; g.strokeStyle='#42240a'; g.lineWidth=r.w; line(g,f0.u*PPM,-f0.v*PPM,f.u*PPM,-f.v*PPM); if(end) blob(g,f.u*PPM,-f.v*PPM,r.w*1.2)});
+      r.last.copy(r.p);
     }
-    if(r.t<=0) runs.splice(i,1);
+    if(end) runs.splice(i,1);
   }
 }
 
+/* ---------- player model: IK body, fingered hands, stepping legs, mirror ---------- */
+const UP=V(0,1,0);
+const cloth=c=>new THREE.MeshStandardMaterial({color:c,map:plaster,bumpMap:plaster,roughness:.9});
+const skinM=new THREE.MeshStandardMaterial({map:canvasTex(64,64,(g,w,h)=>{g.fillStyle='#c68e6e'; g.fillRect(0,0,w,h); speckle(g,w,h,['#b87c5c','#d19c7e','#a96f52'],500,2,2)}),roughness:.55});
+const shirt=cloth(0x2f5d8a), jeans=cloth(0x2b3448), leather=cloth(0x1c1a18), hair=cloth(0x2a1a10);
+function part(geo,m,parent=scene){const o=new THREE.Mesh(geo,m); o.castShadow=true; o.frustumCulled=false; parent.add(o); return o}
+const seg=(a,b,m)=>part(new THREE.CylinderGeometry(b,a,1,10),m), joint=(r,m)=>part(ball(r),m);
+function bone(o,a,b){const d=b.clone().sub(a); o.position.copy(a).addScaledVector(d,.5); o.scale.y=d.length()||.001; o.quaternion.setFromUnitVectors(UP,d.normalize())}
+function ik(a,c,l1,l2,pole){ // where the elbow or knee goes
+  const d=c.clone().sub(a), len=Math.max(.01,Math.min(d.length(),(l1+l2)*.999)); d.normalize();
+  const x=(l1*l1-l2*l2+len*len)/(2*len), y=Math.sqrt(Math.max(0,l1*l1-x*x));
+  return a.clone().addScaledVector(d,x).addScaledVector(pole.clone().projectOnPlane(d).normalize(),y);
+}
+function handModel(side){ // fingers point -z, palm faces inward
+  const mesh=new THREE.Group(), skin=skinM.clone(), joints=[]; scene.add(mesh);
+  part(new THREE.CapsuleGeometry(.04,.02,4,10).scale(.45,1.05,1.1),skin,mesh);
+  for(const [y,z,len,thumb] of [[.028,-.04,.034],[.009,-.046,.039],[-.01,-.044,.036],[-.028,-.038,.029],[.04,.008,.034,1]]){
+    let parent=mesh;
+    for(let k=0;k<2;k++){
+      const j=new THREE.Group(); parent.add(j); j.position.set(0,k?0:y,k?-len:z); if(thumb&&!k) j.rotation.x=.6;
+      part(new THREE.CapsuleGeometry(.0095-k*.001,len-.008,3,8).rotateX(Math.PI/2).translate(0,0,-len/2),skin,j);
+      joints.push(j); parent=j;
+    }
+  }
+  return {mesh,skin,joints};
+}
+const torso=part(new THREE.CapsuleGeometry(.12,.14,6,14).scale(1.35,1,.85),shirt), pelvis=joint(.11,jeans), neck=seg(.045,.04,skinM);
+const limbs=[-1,1].map(s=>({s,sh:joint(.058,shirt),up:seg(.05,.038,shirt),el:joint(.036,skinM),low:seg(.036,.027,skinM),thigh:seg(.072,.052,jeans),knee:joint(.053,jeans),shin:seg(.052,.038,jeans),foot:part(new THREE.BoxGeometry(.1,.07,.21),leather),p:V(),from:V(),to:V(),t:1}));
+const headG=new THREE.Group(); scene.add(headG);
+part(ball(.11),skinM,headG); part(new THREE.SphereGeometry(.117,18,10,0,6.3,0,1.5),hair,headG).rotation.x=.4;
+for(const x of[-.038,.038]){part(ball(.014),cloth(0xffffff),headG).position.set(x,.012,-.098); part(ball(.007),leather,headG).position.set(x,.012,-.111)}
+part(ball(.019),skinM,headG).position.set(0,-.018,-.11);
+headG.traverse(o=>o.layers.set(3)); // hidden from your own eyes, seen in the mirror
+const mirror=new Reflector(new THREE.PlaneGeometry(1.6,1.2),{textureWidth:640,textureHeight:480,color:0xb8b8b8});
+mirror.position.set(2,.75,-1.5); mirror.rotation.y=-.6; mirror.camera.layers.enable(3); scene.add(mirror);
+const rim=part(new THREE.BoxGeometry(1.72,1.32,.05),leather); rim.position.set(2.02,.75,-1.53); rim.rotation.y=-.6;
+let yaw=0;
+function updateBody(dt){
+  const look=V(0,0,-1).applyQuaternion(headQ), turnTo=Math.atan2(-look.x,-look.z);
+  yaw+=Math.atan2(Math.sin(turnTo-yaw),Math.cos(turnTo-yaw))*Math.min(1,8*dt);
+  const turn=new THREE.Quaternion().setFromAxisAngle(UP,yaw), at=(x,y,z,o=headW)=>V(x,y,z).applyQuaternion(turn).add(o);
+  const chest=at(0,-.24,.12), hips=at(0,-.42,.19);
+  torso.position.copy(chest).lerp(hips,.5); torso.quaternion.setFromUnitVectors(UP,V(0,.18,-.07).normalize()).premultiply(turn);
+  pelvis.position.copy(hips); bone(neck,at(0,-.15,.1),at(0,-.07,.08));
+  headG.position.set(0,-.02,.07).applyQuaternion(headQ).add(headW); headG.quaternion.copy(headQ);
+  limbs.forEach((l,i)=>{
+    const h=hands[i], sh=at(l.s*.18,-.18,.1), wrist=V(0,0,.045).applyQuaternion(h.mesh.quaternion).add(h.mesh.position);
+    const el=ik(sh,wrist,.28,.27,V(l.s,-.5,.6).applyQuaternion(turn));
+    l.sh.position.copy(sh); l.el.position.copy(el); bone(l.up,sh,el); bone(l.low,el,wrist);
+    h.joints.forEach((j,k)=>j.rotation.y=l.s*h.curl*(k>7?.7:1.35));
+    h.skin.color.setRGB(1-.55*h.dirt,1-.7*h.dirt,1-.82*h.dirt);
+    // feet stay planted, then step
+    const hip=at(l.s*.09,0,0,hips), want=at(l.s*.2,0,.08,hips), floor=cast(V(want.x,hips.y+.15,want.z),0,V(0,-.7,0));
+    want.y=floor?floor.point.y+.035:hips.y-.25;
+    if(l.t>=1&&l.p.distanceTo(want)>.2&&limbs[1-i].t>=1){l.from.copy(l.p); l.to.copy(want); l.t=0}
+    if(l.t<1){l.t=Math.min(1,l.t+dt*6); l.p.lerpVectors(l.from,l.to,l.t); l.p.y+=Math.sin(l.t*Math.PI)*.08}
+    if(l.p.distanceTo(hips)>.7){l.p.copy(want); l.t=1}
+    const knee=ik(hip,l.p,.27,.27,V(l.s*.6,.4,-1).applyQuaternion(turn));
+    l.knee.position.copy(knee); bone(l.thigh,hip,knee); bone(l.shin,knee,l.p);
+    l.foot.position.copy(l.p); l.foot.quaternion.copy(turn);
+  });
+}
+
 /* ---------- hands and poop ---------- */
-const skin=new THREE.MeshLambertMaterial({color:0xffc79a}), handGeo=ball(.055);
-const hands=[0,1].map(()=>{const mesh=new THREE.Mesh(handGeo,skin); scene.add(mesh); return {mesh,pos:V(),last:V(),vel:V(),hist:[],touch:false,hit:false,grip:false,held:null,pad:null,smear:null}});
+const hands=[-1,1].map(side=>({...handModel(side),side,curl:0,dirt:0,pos:V(),last:V(),vel:V(),hist:[],touch:false,hit:false,grip:false,held:null,pad:null,smear:null}));
 const headW=V(0,1,0), headQ=new THREE.Quaternion();
 const buzz=(h,s,ms)=>h.pad?.hapticActuators?.[0]?.pulse?.(s,ms);
 
-const torus=(r,t)=>new THREE.TorusGeometry(r,t,10,18).rotateX(Math.PI/2);
-const white=new THREE.MeshBasicMaterial({color:0xffffff}), black=new THREE.MeshBasicMaterial({color:0x111111}), eye=ball(.013), pupil=ball(.006);
-const shape=[[torus(.038,.024),0,-.03,0],[torus(.026,.022),0,.004,0],[torus(.012,.019),0,.034,0],[new THREE.ConeGeometry(.017,.042,10),.005,.064,0]];
-for(const x of[-.017,.017]) shape.push([eye,x,.008,.048,white],[pupil,x,.008,.06,black]);
+// a lumpy, creased log; end<1 leaves a scalloped bite face
+function logGeo(seed,end){
+  const S=44,N=20,pos=[],uv=[],idx=[];
+  const path=s=>V(Math.sin(s*4+seed)*.012,Math.sin(s*7+seed)*.004,(s-.5)*.13);
+  for(let i=0;i<=S;i++){const s=end*i/S; for(let j=0;j<=N;j++){
+    const a=j/N*6.2832, lump=1+.09*Math.sin(3*a+23*s+seed)+.06*Math.sin(5*a-31*s)+.04*Math.sin(9*a+57*s)-.12*Math.pow(Math.abs(Math.cos(s*14+seed)),12);
+    let r=.031*Math.pow(Math.sin(Math.PI*(.015+.97*s)),.4)*lump, z=0;
+    if(end<1&&i===S){r*=1+.14*Math.sin(7*a); z=.007*Math.sin(7*a)}
+    const c=path(s); pos.push(c.x+Math.cos(a)*r,c.y+Math.sin(a)*r,c.z+z); uv.push(j/N*2,s*3)}}
+  for(let i=0;i<S;i++) for(let j=0;j<N;j++){const p=i*(N+1)+j,q=p+N+1; idx.push(p,p+1,q,p+1,q+1,q)}
+  for(const [row,s,d] of [[0,0,.004],[S,end,end<1?-.014:.004]]){
+    const c=path(s), k=pos.length/3; pos.push(c.x,c.y,c.z+(row?d:-d)); uv.push(.5,s*3);
+    for(let j=0;j<N;j++){const p=row*(N+1)+j; row?idx.push(p,p+1,k):idx.push(p+1,p,k)}
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3)); g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  g.setIndex(idx); g.computeVertexNormals(); g.center(); return g;
+}
 const poops=Array.from({length:CFG.max},()=>{
-  const g=new THREE.Group(), m=new THREE.Group(); g.add(m); g.visible=false; scene.add(g);
-  for(const [geo,x,y,z,mt=brown] of shape){const o=new THREE.Mesh(geo,mt); o.position.set(x,y,z); m.add(o)}
-  return {g,m,v:V(),spin:V(),holder:null,size:1,squash:0,bites:0,splatAt:0,biteAt:0,dripAt:0,last:null,age:0};
+  const seed=R(0,99), g=new THREE.Group(), m=new THREE.Mesh(logGeo(seed,1),poopMat); m.castShadow=true; g.add(m); g.visible=false; scene.add(g);
+  return {g,m,seed,v:V(),spin:V(),holder:null,size:1,squash:0,bites:0,splatAt:0,biteAt:0,dripAt:0,last:null,age:0,stuck:0,br:null};
 });
 const nearest=p=>{let best=null,d=.22; for(const o of poops) if(o.g.visible){const k=o.g.position.distanceTo(p); if(k<d){d=k;best=o}} return best};
 function stopSmear(o){ if(o.holder?.smear) o.holder.smear.g.gain.value=0; o.last=null }
 function grab(o,h){
   if(o.holder){stopSmear(o); o.holder.held=null}
   o.holder=h; o.biteAt=now+CFG.biteCooldown; o.dripAt=now+1;
-  play('grab',h.pos); play('squish',h.pos); buzz(h,.4,60);
+  o.stuck=0; h.dirt=1; play('grab',h.pos); play('squish',h.pos); buzz(h,.4,60);
 }
 function release(o,v){
   stopSmear(o); o.holder=null; o.v.copy(v);
@@ -210,27 +393,29 @@ function release(o,v){
 function remove(o){ stopSmear(o); if(o.holder) o.holder.held=null; o.holder=null; o.g.visible=false }
 function spawn(o){
   remove(o); o.g.visible=true; o.g.position.copy(SPOT); o.g.quaternion.identity();
-  o.v.set(0,0,0); o.spin.set(0,0,0); o.size=1; o.squash=0; o.bites=0; o.age=now;
+  o.v.set(0,0,0); o.spin.set(0,0,0); o.size=1; o.squash=0; o.bites=0; o.age=now; o.stuck=0; o.m.geometry.dispose(); o.m.geometry=logGeo(o.seed,1);
 }
 function updatePoop(o,dt){
   o.squash=Math.max(0,o.squash-dt);
   o.m.scale.set(1+o.squash,1-o.squash,1+o.squash).multiplyScalar(o.size);
   const h=o.holder, p=o.g.position;
   if(!h){
+    if(o.stuck){o.squash=.45; if(now<o.stuck) return; o.stuck=0; o.squash=0}
     o.v.y-=9.8*dt;
     const steps=Math.ceil(o.v.length()*dt/.04)||1;
     for(let i=0;i<steps;i++){
       p.addScaledVector(o.v,dt/steps);
-      const c=contact(p,.055*o.size);
+      const c=contact(p,.032*o.size);
       if(!c) continue;
-      const impact=-o.v.dot(c.n);
+      const impact=-o.v.dot(c.n), vin=o.v.clone(), ax=V(0,0,1).applyQuaternion(o.g.quaternion);
+      o.g.quaternion.premultiply(new THREE.Quaternion().setFromUnitVectors(ax,ax.clone().projectOnPlane(c.n).normalize())); // lie flat
       o.v.projectOnPlane(c.n).multiplyScalar(Math.max(0,1-10*dt)); o.spin.multiplyScalar(.8);
       if(impact>1.5&&now>o.splatAt){
         o.splatAt=now+CFG.splatCooldown; o.squash=.35; o.v.multiplyScalar(.2);
-        stamp(c.point,c.n,.1*o.size);
-        for(let j=0;j<8;j++) stamp(V(R(-1,1),R(-1,1),R(-1,1)).projectOnPlane(c.n).multiplyScalar(.17*o.size).add(c.point),c.n,R(.015,.045)*o.size);
+        splat(c.point,c.n,.06*o.size,vin,c.b);
         for(let j=0;j<4;j++) drop(p,V(R(-1,1),R(-1,1),R(-1,1)).addScaledVector(c.n,1.5));
-        run(c.point,c.n); play('splat',c.point);
+        run(c.point,c.n,c.b); play('splat',c.point);
+        if(impact>2.5&&Math.abs(c.n.y)<.5){o.stuck=now+R(2,6); o.v.set(0,0,0); o.spin.set(0,0,0); o.g.quaternion.setFromUnitVectors(UP,c.n); p.copy(c.point).addScaledVector(c.n,.018); return}
       }
     }
     if(o.spin.lengthSq()>.01) o.g.rotateOnWorldAxis(o.spin.clone().normalize(),o.spin.length()*dt);
@@ -238,28 +423,28 @@ function updatePoop(o,dt){
     return;
   }
   const f=1-Math.exp(-40*dt);
-  p.lerp(h.pos,f); o.g.quaternion.slerp(h.mesh.quaternion,f);
+  p.lerp(V(-.045*h.side,0,-.03).applyQuaternion(h.mesh.quaternion).add(h.mesh.position),f); o.g.quaternion.slerp(h.mesh.quaternion,f);
   const mouth=V(0,-.08,-.07).applyQuaternion(headQ).add(headW);
   if(now>o.biteAt&&(renderer.xr.isPresenting?p.distanceTo(mouth)<.17:keys.KeyE)){
-    o.biteAt=now+CFG.biteCooldown; o.size-=.22; o.squash=.25; o.bites++;
-    buzz(h,.9,120); play('chomp',mouth);
+    o.biteAt=now+CFG.biteCooldown; o.squash=.15; if(++o.bites<3){o.m.geometry.dispose(); o.m.geometry=logGeo(o.seed,1-o.bites*.3)}
+    buzz(h,.9,120); play('chomp',mouth); play('chomp',mouth,.6,false,.3); play('chomp',mouth,.4,false,.6);
     for(let i=0;i<5;i++) drop(mouth,V(R(-1,1),R(0,1),R(-1,1)));
     if(o.bites>=3){play('gulp',mouth,1,false,.25); if(CFG.burp) play('burp',mouth,1,false,.7); remove(o)}
     return;
   }
   if(now>o.dripAt){o.dripAt=now+R(1,2.5); drop(p,V(),o)}
   // smear: cast from the head so a hand pushed into a wall still finds its face
-  const hit=cast(headW,.065*o.size,p.clone().sub(headW));
+  const hit=cast(headW,.065*o.size,h.pos.clone().sub(headW));
   if(!hit) return stopSmear(o);
   const q=hit.point, speed=h.vel.length();
-  if(!o.last){o.last=q.clone(); o.squash=.2; stamp(q,hit.n,.05*o.size)}
+  h.dirt=1;
+  if(!o.last){o.last=q.clone(); o.br=bristles(); o.squash=.2; dab(hit.b,q,hit.n,.03*o.size)}
   if(h.smear){h.smear.g.gain.value=Math.min(speed,1); place(h.smear.p,q)}
-  const moved=o.last.distanceTo(q); if(moved<.015) return;
+  const moved=o.last.distanceTo(q); if(moved<.02) return;
   if(moved<.4){
-    const r=.05*o.size*Math.max(.7,1.2-speed*.2);
-    for(let d=.015;d<=moved;d+=.015) stamp(o.last.clone().lerp(q,d/moved),hit.n,r);
+    stroke(hit,o.last,q,.04*o.size*Math.max(.6,1.15-speed*.2),o.size,o.br,moved);
     o.size-=moved*CFG.smearCost;
-    if(Math.random()<.08) run(q,hit.n);
+    if(Math.random()<.06) run(q,hit.n,hit.b);
   }
   o.last.copy(q);
   if(o.size<.35) remove(o);
@@ -315,6 +500,7 @@ function locomote(dt){
     if(h.hit&&!h.touch&&h.vel.length()>.5){
       play(boxes.some(x=>x.wood&&sd(x,h.last,tn)<.08)?'wood':'slap',h.last); buzz(h,.3,50);
     }
+    if(h.hit&&!h.touch&&h.dirt>.15){const c=contact(h.last.clone(),.07); if(c){handprint(c,h.dirt,V(0,0,-1).applyQuaternion(h.mesh.quaternion),h.side); h.dirt*=.75}}
     h.touch=h.hit; h.mesh.position.copy(h.last);
   }
   hv.push(rig.position.clone().sub(lastRig).divideScalar(dt)); if(hv.length>9) hv.shift();
@@ -343,9 +529,9 @@ function readXR(frame){
   for(const src of frame.session.inputSources){
     const pose=src.gripSpace&&frame.getPose(src.gripSpace,ref);
     if(!pose) continue;
-    const h=hands[src.handedness==='left'?0:1], q=pose.transform.orientation;
+    const h=hands[src.handedness==='left'?0:1], q=(frame.getPose(src.targetRaySpace,ref)||pose).transform.orientation;
     h.pos.copy(pose.transform.position).add(rig.position); h.mesh.quaternion.set(q.x,q.y,q.z,q.w);
-    h.pad=src.gamepad; track(h); grip(h,!!h.pad?.buttons[1]?.pressed);
+    h.pad=src.gamepad; h.curl=Math.max(h.pad?.buttons[1]?.value||0,(h.pad?.buttons[0]?.value||0)*.8); track(h); grip(h,!!h.pad?.buttons[1]?.pressed);
   }
   return true;
 }
@@ -370,7 +556,8 @@ function desktop(dt){
   vel.x=move.x; vel.z=move.z; if(keys.Space&&grounded) vel.y=4.5;
   headW.copy(camera.position).add(rig.position); headQ.copy(camera.quaternion);
   fall(dt);
-  const h=hands[1];
+  const h=hands[1]; h.curl=mouse?1:.2;
+  hands[0].mesh.position.set(-.22,-.3,-.3).applyQuaternion(headQ).add(headW); hands[0].mesh.quaternion.copy(headQ);
   h.pos.set(.15,-.15,-.6).applyQuaternion(headQ).add(headW);
   h.mesh.position.copy(h.pos); h.mesh.quaternion.copy(headQ);
   track(h);
@@ -394,7 +581,7 @@ let last=0;
 renderer.setAnimationLoop((ms,frame)=>{
   now=ms/1000;
   const dt=Math.min(Math.max(now-last,.001),1/30); last=now;
-  hands[0].mesh.visible=!!frame;
+  
   if(frame){
     if(!readXR(frame)) return renderer.render(scene,camera);
     if(fresh){
@@ -405,7 +592,8 @@ renderer.setAnimationLoop((ms,frame)=>{
   } else desktop(dt);
   dispense(dt);
   for(const o of poops) if(o.g.visible) updatePoop(o,dt);
-  updateGoo(dt);
+  updateGoo(dt); dry(); updateBody(dt);
+  sun.position.set(5,10,3).add(headW); sun.target.position.copy(headW);
   const ear=ac?.listener;
   if(ear?.positionX){
     const f=V(0,0,-1).applyQuaternion(headQ), u=V(0,1,0).applyQuaternion(headQ);
