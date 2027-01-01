@@ -192,7 +192,7 @@ function initAudio(){
   for(let c=0;c<2;c++){const d=ir.getChannelData(c); for(let i=0;i<d.length;i++) d[i]=R(-1,1)*(1-i/d.length)**4}
   ac.verb.buffer=ir; wet.gain.value=.15; ac.verb.connect(wet).connect(ac.destination);
   // seconds, start Hz, end Hz, noise mix, low-pass
-  const S={grab:[.12,300,500,.2,.3],squish:[.2,180,90,.7,.15],smear:[.8,80,80,1,.08],drip:[.1,700,1400,0,1],throw:[.25,200,200,1,.2],splat:[.35,120,50,.85,.35],chomp:[.15,220,90,.8,.5],gulp:[.25,260,90,.05,1],burp:[.6,110,70,.25,.3],slap:[.1,200,100,.8,.6],wood:[.12,420,380,.25,.5],fart:[.7,95,55,.12,.2],water:[1,80,80,1,.6]};
+  const S={grab:[.12,300,500,.2,.3],squish:[.2,180,90,.7,.15],smear:[.8,80,80,1,.08],drip:[.1,700,1400,0,1],throw:[.25,200,200,1,.2],splat:[.35,120,50,.85,.35],chomp:[.15,220,90,.8,.5],gulp:[.25,260,90,.05,1],burp:[.6,110,70,.25,.3],slap:[.1,200,100,.8,.6],wood:[.12,420,380,.25,.5],fart:[.7,95,55,.12,.2],water:[1,80,80,1,.6],ooh:[.3,320,560,.04,1],chirp:[.15,2400,3600,0,1]};
   for(const [name,[len,a,b,mix,lp]] of Object.entries(S)) bank[name]=[0,1,2].map(()=>{
     const N=len*ac.sampleRate|0, buf=ac.createBuffer(1,N,ac.sampleRate), d=buf.getChannelData(0), k=R(.85,1.15);
     let ph=0,y=0;
@@ -648,10 +648,7 @@ function decal(av,name,i,lp,ln,r,corn){
     av.anchors[i].add(m); av.decals.push(m); if(av.decals.length>60) av.decals.shift().removeFromParent(); return;
   }
   const c=av.md?.name===name&&av.md.col[i]; if(!c) return;
-  // one instanced mesh per bone, so lots of splats stay cheap to draw
-  if(!c.splats){c.splats=new THREE.InstancedMesh(globGeo,poopMat,64); c.splats.count=0; c.splats.frustumCulled=false; c.node.add(c.splats); c.used=0}
-  dummy.position.copy(lp).addScaledVector(ln,.003/c.s); dummy.quaternion.setFromUnitVectors(ZAXIS,ln); dummy.rotateZ(R(0,6)); dummy.scale.setScalar(r/c.s); dummy.updateMatrix();
-  c.splats.setMatrixAt(c.used++%64,dummy.matrix); c.splats.count=Math.min(c.used,64); c.splats.instanceMatrix.needsUpdate=true;
+  av.md.list.push({c,p:lp.clone(),r:r*1.5}); if(av.md.list.length>48) av.md.list.shift();
   if(corn&&Math.random()<.2){
     const k=new THREE.Mesh(kernelGeo,cornMat); k.position.copy(lp).addScaledVector(ln,.008/c.s); k.scale.setScalar(.007/c.s);
     c.node.add(k); av.decals.push(k); if(av.decals.length>60) av.decals.shift().removeFromParent();
@@ -665,11 +662,11 @@ function spread(id,av,t,count,wide,r0,r1,corn){ // several splats, each pressed 
   }
 }
 function hitPlayers(o){ // thrown poop
-  for(const [id,av] of everyone()){
+  for(const [id,av] of [...everyone(),...npcs.map(n=>['npc'+n.id,n.av])]){
     if(id===myId||o.g.position.distanceToSquared(av.vols[1].a)>1.7) continue;
     const t=hit(av,o.g.position,.045); if(!t) continue;
     o.splatAt=now+.4; spread(id,av,t,12,.07,.02*o.size,.05*o.size,o.corn);
-    fx('snd','splat',t.at); o.v.multiplyScalar(.15); return true;
+    fx('snd','splat',t.at); if(id.startsWith('npc')) fx('hurt',id,o.g.position); o.v.multiplyScalar(.15); return true;
   }
   return false;
 }
@@ -843,12 +840,14 @@ let myId='solo', isHost=true, peer=null, sentAt=0;
 const conns=[], others=new Map(), PREFIX='poopsbx-';
 const say=t=>{document.getElementById('net').textContent=t; panels.forEach(p=>p.draw())};
 const send=(m,skip)=>{for(const c of conns) if(c!==skip&&c.open) c.send(m)};
-const avatarOf=id=>id===myId?me:others.get(id)?.av;
+const avatarOf=id=>id===myId?me:others.get(id)?.av||npcs.find(n=>'npc'+n.id===id)?.av;
 const everyone=()=>[[myId,me],...[...others].map(([id,r])=>[id,r.av])];
 const arr=v=>[v.x,v.y,v.z].map(n=>+n.toFixed(3)), quat=q=>q.toArray().map(n=>+n.toFixed(3));
 const pack=a=>a?.isVector3?['v',...arr(a)]:a?.iq?['b',a.id]:a;
 const unpack=a=>!Array.isArray(a)?a:a[0]==='v'?V(a[1],a[2],a[3]):boxes[a[1]];
 const FX={
+  hurt:(id,p)=>hurt(id,p),
+  caught:id=>{ if(id===myId){warp(0,1,-65); say('Caught! Back to your cage.')} if(isHost&&G.k===id) G.k='' },
   dab, splat, run, fart, squirt,
   snd:(n,p)=>play(n,p),
   stroke:(b,n,from,to,w,load,id,moved,corn)=>stroke({b,n},from,to,w,load,poops[id].br||=bristles(),moved,corn),
@@ -864,7 +863,7 @@ function receive(id,m){
       r={av:makeAvatar(0x8a3b2f,false),hands:[-1,1].map(s=>({...handModel(s),f:[0,0,0],dirt:0})),head:V(...m.h[0]),q:new THREE.Quaternion()};
       r.hands.forEach(h=>r.av.g.add(h.mesh)); others.set(id,r);
     }
-    r.s=m; if(m.G) Object.assign(G,m.G);
+    r.s=m; if(m.G) Object.assign(G,m.G); if(m.N) syncNpcs(m.N);
     for(const [i,p,q,size,bites,corn,a,b,st] of m.p){
       const o=poops[i]; if(o.holder||(o.owner&&o.owner!==id)) continue;
       o.owner=id; if(!o.g.visible){o.g.visible=true; o.g.position.set(...p)}
@@ -874,6 +873,8 @@ function receive(id,m){
   }
   else if(m.t==='fx') FX[m.n](...m.a.map(unpack));
   else if(m.t==='bye') leave(m.id);
+  else if(m.t==='spawn'){if(isHost) spawnNpc(m)}
+  else if(m.t==='full'){leaveRoom(); say('That room is full.')}
   else if(m.t==='mode'){if(isHost) setMode(m.v)}
   else{
     const o=poops[m.id];
@@ -883,6 +884,8 @@ function receive(id,m){
   }
 }
 function wire(c){
+  if(c.metadata?.probe&&isHost){c.on('open',()=>c.send({name:myName+'’s room',n:conns.length+1})); return}
+  if(isHost&&conns.length>=7){c.on('open',()=>{c.send({t:'full'}); setTimeout(()=>c.close(),500)}); return}
   c.on('open',()=>{conns.push(c); say(isHost?`Room ${peer.id.slice(PREFIX.length)}: ${conns.length+1} players`:'Connected')});
   c.on('data',m=>{if(isHost){m.from=c.peer; send(m,c)} receive(m.from||c.peer,m)});
   c.on('close',()=>{
@@ -890,9 +893,9 @@ function wire(c){
     if(isHost){leave(c.peer); send({t:'bye',id:c.peer})} else {[...others.keys()].forEach(leave); say('The host left. Reload to rejoin.')}
   });
 }
-function connect(code){ // no code means host a new room
+function connect(code,slot){ // no code means host a new room
   if(peer){conns.length=0; peer.destroy(); [...others.keys()].forEach(leave)}
-  const room=code||Math.random().toString(36).slice(2,6).toUpperCase();
+  const room=slot||code||Math.random().toString(36).slice(2,6).toUpperCase();
   peer=code?new Peer():new Peer(PREFIX+room);
   say('Connecting…');
   peer.on('open',id=>{
@@ -903,13 +906,13 @@ function connect(code){ // no code means host a new room
     }
     if(code) wire(peer.connect(PREFIX+room,{reliable:true})); else say(`Room ${room}: share this code`);
   });
-  peer.on('connection',wire);
+  peer.on('connection',wire); peer.on('call',answer); called.clear();
   peer.on('error',e=>say(e.type==='peer-unavailable'?'No room with that code. Reload and try again.':'Network error: '+e.type));
 }
 function sync(dt){
   if(conns.length&&now-sentAt>.05){
     sentAt=now;
-    send({t:'s',m:myModel,c:myColor,n:myName,G:isHost?G:0,h:[arr(headW),quat(headQ)],k:hands.map(h=>[arr(h.mesh.position),quat(h.mesh.quaternion),h.f.map(n=>+n.toFixed(2)),h.dirt]),
+    send({t:'s',m:myModel,c:myColor,n:myName,G:isHost?G:0,N:isHost?packNpcs():0,h:[arr(headW),quat(headQ)],k:hands.map(h=>[arr(h.mesh.position),quat(h.mesh.quaternion),h.f.map(n=>+n.toFixed(2)),h.dirt]),
       p:poops.filter(o=>o.g.visible&&o.owner===myId).map(o=>[o.id,arr(o.g.position),quat(o.g.quaternion),o.size,o.bites,o.corn,o.a,o.b,+o.st.toFixed(3)])});
   }
   const k=Math.min(1,dt*15);
@@ -1170,6 +1173,7 @@ function wear(av,name){
     m.getObjectByName('gt_rig_ico_42')?.removeFromParent();
     m.traverse(o=>{if(o.isMesh){o.castShadow=true; o.frustumCulled=false; mats.add(o.material); if(o.isSkinnedMesh) skels.add(o.skeleton)}});
     for(const t of mats) t.userData={map:t.map,color:t.color.clone(),rough:t.roughness};
+    const sm={value:Array.from({length:48},()=>new THREE.Vector4(0,-99,0,.001))}; for(const t of mats) smearable(t,sm);
     const [head,...b]=SKIN[name].map(k=>m.getObjectByName(k));
     m.updateMatrixWorld(true);
     m.scale.setScalar(.6/(wp(b[0]).distanceTo(wp(b[1]))+wp(b[1]).distanceTo(wp(b[2])))); m.updateMatrixWorld(true);
@@ -1180,7 +1184,7 @@ function wear(av,name){
     if(av.local) head.scale.setScalar(.001); // only the mirror shows your own head
     const l1=wp(b[0]).distanceTo(wp(b[1])), l2=wp(b[1]).distanceTo(wp(b[2]));
     av.md?.m.removeFromParent(); av.g.add(m); av.key=''; for(const o of av.body) o.visible=false;
-    av.md={name,m,mats,skels,head,hs,l1,l2,col,
+    av.md={name,sm,list:[],m,mats,skels,head,hs,l1,l2,col,
       sh:i=>wp(arms[i].u),
       place(p,q,turn){
         m.quaternion.copy(turn).multiply(FLIP);
@@ -1265,23 +1269,24 @@ function looks(){
     const r=others.get(id), name=r?r.s.m:myModel, c=r?r.s.c:myColor, sick=G.m===1&&G.it.includes(id);
     nameTag(av,r?cleanName(r.s.n)||'Player':myName);
     if(av.want!==name) wear(av,name);
-    const key=c+'|'+sick+'|'+av.md?.name;
-    if(av.key===key) continue;
-    av.key=key; chunks(av,sick);
-    const model=av.md?.name, color=(/^#[0-9a-f]{6}$/.test(c)?c:null)||(model==='gilla'?GILLA_WHITE:null);
-    for(const t of av.md?.mats||[]){
-      const o=t.userData, mask=FUR[model]?.[t.name];
-      t.map=sick?null:mask&&color&&o.map?recolor(model+'|'+t.name,o.map,mask,color):o.map;
-      t.color.set(sick?'#5a3210':o.color);
-      t.roughness=sick?.1:o.rough; t.needsUpdate=true;
-    }
+    tint(av,c,sick);
+  }
+}
+function tint(av,c,sick){
+  const key=c+'|'+sick+'|'+av.md?.name; if(av.key===key) return;
+  av.key=key; chunks(av,sick);
+  const model=av.md?.name, color=(/^#[0-9a-f]{6}$/.test(c)?c:null)||(model==='gilla'?GILLA_WHITE:null);
+  for(const t of av.md?.mats||[]){
+    const o=t.userData, mask=FUR[model]?.[t.name];
+    t.map=sick?null:mask&&color&&o.map?recolor(model+'|'+t.name,o.map,mask,color):o.map;
+    t.color.set(sick?'#5a3210':o.color); t.roughness=sick?.1:o.rough; t.needsUpdate=true;
   }
 }
 
 /* ---------- games: the host is the referee ---------- */
-const G={m:0,it:[],hot:'',t:0};
+const G={m:0,it:[],hot:'',t:0,k:'',o:0,w:''};
 let passAt=0, hudText='';
-const setMode=v=>Object.assign(G,{m:v,it:[],hot:'',t:4});
+const setMode=v=>{Object.assign(G,{m:v,it:[],hot:'',t:4,k:'',o:0,w:''}); populate(v)};
 const tags=(from,av)=>(from===myId?hands:others.get(from).hands).some(h=>touch(av,h.mesh.position,.1,[]));
 function boom(id){
   const av=avatarOf(id);
@@ -1309,7 +1314,7 @@ function game(dt){
   const holder=G.m===2&&avatarOf(G.hot), s=Math.max(0,Math.ceil(G.t));
   hotLog.visible=!!holder;
   if(holder){hotLog.position.copy(holder.vols[0].a); hotLog.position.y+=.47; hotLog.rotation.y=now*3; hotLog.material.emissive.setRGB(Math.max(0,Math.sin(now*(30-G.t)))*.7,0,0)}
-  const text=!G.m?'':G.m===1?(!G.it.length?'Poop tag starts in '+s:ids.length>1&&G.it.length===ids.length?'Everyone is infected!':G.it.includes(myId)?'You’re infected. Tag them!':'Run! Clean players: '+(ids.length-G.it.length))
+  const text=!G.m?'':G.m===3?(G.w?G.w+' ESCAPED!':G.o?'Gate open. Run!':G.k?(G.k===myId?'Take the key to the gate!':'Protect the key carrier!'):'Find the key in the keeper hut'):G.m===1?(!G.it.length?'Poop tag starts in '+s:ids.length>1&&G.it.length===ids.length?'Everyone is infected!':G.it.includes(myId)?'You’re infected. Tag them!':'Run! Clean players: '+(ids.length-G.it.length))
     :(!G.hot?'Next logtato in '+s:(G.hot===myId?'YOU have the hot logtato! ':'Hot logtato: ')+s);
   hud.visible=!!text;
   if(text!==hudText){hudText=text; const g=hc.getContext('2d'); g.fillStyle='#3d200a'; g.fillRect(0,0,640,64); g.fillStyle='#ffd633'; g.font='700 36px Fredoka,sans-serif'; g.textAlign='center'; g.fillText(text,320,45); ht.needsUpdate=true}
@@ -1408,10 +1413,199 @@ function shower(dt){ // everyone runs this from the synced positions, so all pla
   for(const [id,av] of everyone()){
     const p=av.vols[0].a; if(Math.hypot(p.x+4,p.z-2.1)>.7||p.y>2.2) continue;
     used=true; if(id===myId) for(const h of hands) h.dirt=Math.max(0,h.dirt-dt*.4);
-    if(tick){av.decals.shift()?.removeFromParent(); for(const c of av.md?.col||[]) if(c.splats?.count) c.used=--c.splats.count}
+    if(tick){av.decals.shift()?.removeFromParent(); av.md?.list.shift()}
   }
   if(wsnd) wsnd.g.gain.value=used?.6:.15;
 }
+/* ---------- NPCs: walk on their arms; the host runs their minds ---------- */
+var npcs=[], nextNpc=1, called=new Set(), slots=Array(6).fill(null);
+const KINDS={gilla:['Gilla','Hehe, hi!|Do I smell snacks?|Wiggle time!','EW! My skin!|That is NOT mud|Rude!'],
+ gorilla:['Gorilla','Ooh, a friend|What are you up to?|Nice arms','Oi! My fur!|Not cool|You will regret that'],
+ capuchin:['Capuchin','Eep! Too close!|Got bananas?|I saw nothing','EEEK!|Gross gross gross|I just washed!'],
+ bigscary:['Big Scary','GRRR. My turf.|Who goes there?|Leave. Now.','ROAAAR!|NOW I am angry|Start running']};
+const pickLine=s=>{const a=s.split('|'); return a[Math.random()*a.length|0]};
+function addNpc(model,x,z,role='',c='',id=nextNpc++){
+  if(npcs.length>=9) return;
+  const av=makeAvatar(0x8a3b2f,false), hs=[-1,1].map(side=>({...handModel(side),side,f:[.2,.2,.2],dirt:0,from:V(x,0,z),to:V(x,0,z),t:1}));
+  for(const h of hs){av.g.add(h.mesh); h.mesh.position.set(x,0,z)}
+  const n={id,model,c,role,av,hands:hs,pos:V(x,0,z),head:V(x,.6,z),q:new THREE.Quaternion(),home:V(x,0,z),goal:V(x,0,z),from:V(),yaw:0,hp:100,think:0,stun:0,fear:0,chat:0,msg:'',until:0,hit:0};
+  wear(av,model); npcs.push(n); return n;
+}
+function dropNpc(n){n.av.g.removeFromParent(); npcs.splice(npcs.indexOf(n),1)}
+function talk(n,t,force){ if(!force&&now<n.until) return; n.msg=t; n.until=now+2.5; fx('snd','ooh',n.head) }
+const chatter=(n,t)=>{if(now>n.chat){n.chat=now+9; talk(n,t)}};
+function hurt(id,by){
+  const n=npcs.find(n=>'npc'+n.id===id); if(!n||!isHost||now<n.hit) return; n.hit=now+.5;
+  n.hp=Math.max(0,n.hp-20); talk(n,!n.hp?'I give up...':n.hp<45?'Please, no more!':pickLine(KINDS[n.model][2]),true);
+  n.from.copy(by);
+  if(!n.hp) n.stun=8; else if(n.role==='guard') n.stun=5; else if(n.model==='bigscary'&&n.hp>45) n.fear=-6; else n.fear=5;
+}
+function think(n,dt){
+  let near=null, nd=1e9, look=null, speed=.7;
+  for(const [id,av] of everyone()){const p=av.vols[0].a, d=Math.hypot(p.x-n.pos.x,p.z-n.pos.z); if(d<nd&&Math.abs(p.y-n.head.y)<2){nd=d; near={id,p}}}
+  const sees=()=>near&&nd<6&&(nd<1.5||V(-Math.sin(n.yaw),0,-Math.cos(n.yaw)).dot(V(near.p.x-n.pos.x,0,near.p.z-n.pos.z).normalize())>.5)&&!cast(n.head,0,near.p.clone().sub(n.head));
+  if(n.stun>0){n.stun-=dt; speed=0; if(n.stun<=0&&!n.hp){n.hp=100; talk(n,'I am back!',true)}}
+  else if(n.fear>0){n.fear-=dt; speed=1.8; n.goal.copy(n.pos).sub(n.from).setY(0).setLength(3).add(n.pos)}
+  else if(n.fear<0){n.fear=Math.min(0,n.fear+dt); if(near){n.goal.copy(near.p); speed=1.5; if(nd<.9) talk(n,'BOO!')}}
+  else if(n.role==='guard'&&sees()){n.goal.copy(near.p); speed=1.4; chatter(n,'HEY! Get back here!'); if(nd<.8&&now>n.hit){n.hit=now+2; talk(n,'Gotcha!',true); fx('caught',near.id)}}
+  else if(near&&nd<2.5&&n.role!=='guard'){
+    chatter(n,pickLine(KINDS[n.model][1])); look=near.p;
+    if(n.model==='capuchin'&&nd<1.4){n.from.copy(near.p); n.fear=1.5} else speed=0;
+  }else{
+    const o=n.role!=='guard'&&poops.find(o=>o.g.visible&&!o.holder&&o.g.position.distanceTo(n.pos)<3);
+    if(o){n.goal.copy(o.g.position); chatter(n,'What is that smell?')}
+    else if((n.think-=dt)<=0){n.think=R(3,7); n.goal.set(n.home.x+R(-4,4),0,n.home.z+R(-4,4))}
+  }
+  if(poops.some(o=>o.g.visible&&!o.holder&&o.v.lengthSq()>6&&o.g.position.distanceTo(n.head)<1.2)) talk(n,'Whoa! Watch it!');
+  const pal=npcs.find(m=>m!==n&&m.pos.distanceTo(n.pos)<.9);
+  if(pal){n.pos.addScaledVector(n.pos.clone().sub(pal.pos).setY(0).normalize(),dt*.5); chatter(n,'Oh, hi '+KINDS[pal.model][0])}
+  const to=n.goal.clone().sub(n.pos).setY(0); let dir=null;
+  if(speed&&to.length()>.5){
+    to.normalize(); const eye=n.pos.clone(); eye.y+=.4;
+    for(const a of [0,.7,-.7,1.5,-1.5,2.4]){const t=to.clone().applyAxisAngle(UP,a); if(!cast(eye,.22,t.clone().multiplyScalar(.5))){dir=t; break}}
+    if(dir) n.pos.addScaledVector(dir,speed*dt); else n.think=0;
+  }
+  const f=cast(V(n.pos.x,n.pos.y+.5,n.pos.z),0,V(0,-2,0)); if(f) n.pos.y=f.point.y;
+  const aimAt=look?look.clone().sub(n.pos):dir;
+  if(aimAt){const y=Math.atan2(-aimAt.x,-aimAt.z); n.yaw+=Math.atan2(Math.sin(y-n.yaw),Math.cos(y-n.yaw))*Math.min(1,6*dt)}
+}
+function poseNpc(n,dt){
+  const yq=new THREE.Quaternion().setFromAxisAngle(UP,n.yaw);
+  n.head.lerp(V(n.pos.x,n.pos.y+(n.hp?.6:.22),n.pos.z),Math.min(1,10*dt)); n.q.slerp(yq,Math.min(1,8*dt));
+  n.hands.forEach((h,i)=>{ // one arm plants while the other swings
+    const want=V(h.side*.3,0,-.2).applyQuaternion(yq).add(n.pos); want.y+=.05;
+    if(h.t>=1&&h.to.distanceTo(want)>.25&&n.hands[1-i].t>=1){h.from.copy(h.to); h.to.copy(want).multiplyScalar(1.5).addScaledVector(h.from,-.5); h.t=0}
+    if(h.to.distanceTo(want)>1.2){h.to.copy(want); h.t=1}
+    h.t=Math.min(1,h.t+dt*5); h.mesh.position.lerpVectors(h.from,h.to,h.t); if(h.t>=1) h.mesh.position.copy(h.to);
+    h.mesh.position.y+=Math.sin(h.t*Math.PI)*.16;
+    h.mesh.quaternion.copy(yq).multiply(new THREE.Quaternion().setFromAxisAngle(V(0,0,1),h.side*Math.PI/2));
+  });
+  n.av.update(n.head,n.q,n.hands,dt);
+}
+const packNpcs=()=>npcs.map(n=>[n.id,n.model,...arr(n.pos),+n.yaw.toFixed(2),n.hp,now<n.until?n.msg:'',n.c]);
+function syncNpcs(list){
+  for(const n of [...npcs]) if(!list.some(a=>a[0]===n.id)) dropNpc(n);
+  for(const [id,model,x,y,z,yaw,hp,msg,c] of list){
+    const n=npcs.find(n=>n.id===id)||addNpc(model,x,z,'',c,id); if(!n) continue;
+    n.pos.set(x,y,z); n.yaw=yaw; n.hp=hp; n.msg=msg; n.until=msg?now+.5:0;
+  }
+}
+function spawnNpc(m){addNpc(m.v,m.x,m.z,'',m.c)}
+function askSpawn(v){
+  const f=V(0,0,-1.8).applyQuaternion(headQ).setY(0).add(headW), m={t:'spawn',v,x:+f.x.toFixed(2),z:+f.z.toFixed(2),c:myColor};
+  isHost?spawnNpc(m):send(m);
+}
+/* ---------- zoo escape ---------- */
+const ZOO=[['bigscary',-5,-74,'guard'],['gorilla',5,-80,'guard'],['gorilla',-5,-86,'guard'],['capuchin',-9,-72],['gilla',9,-72],['capuchin',-9,-85]];
+let wasZoo=false, lastMode=0;
+function populate(v){ if(v===3||wasZoo) [...npcs].forEach(dropNpc); wasZoo=v===3; if(wasZoo) for(const a of ZOO) addNpc(...a) }
+box(0,-.5,-78.5,32,1,36,GRASS); box(0,-.5,-99,8,1,6,GRASS); box(0,.005,-78,3,.01,33,YELLOW);
+for(const s of[-1,1]){box(s*15.5,1.5,-78,1,3,35,STONE); box(s*9,1.5,-95.5,14,3,1,STONE); box(s*2,1,-65,.12,2,4,WOOD)}
+box(0,1.5,-61,32,3,1,STONE);
+box(0,1.5,-95.5,4,3,.4,WOOD); const gate=scene.children.at(-1);
+for(const [x,z] of [[-9,-72],[9,-72],[-9,-85],[9,-85]]) for(const s of[-1,1]){box(x,.5,z+s*3,2,.15,.15,WOOD); box(x+s*3,.5,z,.15,.15,2,WOOD); for(const t of[-1,1]) box(x+s*3,.6,z+t*3,.25,1.2,.25,WOOD)}
+for(const [x,z] of [[-3,-78],[4,-84],[-4,-90]]) box(x,.5,z,1,1,1,WOOD);
+box(10,1.2,-93,4,2.4,.3,PINK); for(const s of[-1,1]) box(10+s*2,1.2,-91.5,.3,2.4,3,PINK); box(10,2.55,-91.5,4.6,.2,3.4,WOOD);
+const gold=new THREE.MeshStandardMaterial({color:0xffc832,metalness:.9,roughness:.25,emissive:0x553300});
+const keyM=part(new THREE.TorusGeometry(.1,.03,10,24),gold); part(new THREE.BoxGeometry(.05,.22,.04),gold,keyM).position.y=-.19; part(new THREE.BoxGeometry(.09,.04,.04),gold,keyM).position.set(.04,-.27,0);
+function warp(x,y,z){shift(V(x,y,z).sub(headW)); vel.set(0,0,0); fresh=true}
+function zoo(){
+  if(lastMode!==G.m){ if(G.m===3) warp(0,1,-65); else if(lastMode===3) warp(0,1,0); lastMode=G.m }
+  if(isHost&&G.m===3) for(const [id,av] of everyone()){
+    const p=av.vols[0].a;
+    if(!G.k&&!G.o&&p.distanceTo(keyM.position)<1.1){G.k=id; fx('snd','grab',p)}
+    if(G.k===id&&Math.hypot(p.x,p.z+95.5)<2.5){G.o=1; G.k=''; fx('snd','wood',p)}
+    if(G.o&&!G.w&&p.z<-96.5){G.w=id===myId?myName:others.get(id)?.s.n||'Player'; fx('snd','chirp',p)}
+  }
+  const carrier=G.k&&avatarOf(G.k);
+  keyM.visible=G.m===3&&!G.o; keyM.position.set(10,1,-91.5); if(carrier){keyM.position.copy(carrier.vols[0].a); keyM.position.y+=.45} keyM.rotation.y=now*2;
+  gate.position.y=G.o?-5:1.5;
+}
+/* ---------- public rooms and proximity voice (PeerJS) ---------- */
+function browse(){
+  say('Looking for public rooms…'); slots.fill(null);
+  const b=new Peer(); b.on('error',()=>{});
+  b.on('open',()=>slots.forEach((_,i)=>{const c=b.connect(PREFIX+'PUB'+i,{metadata:{probe:1}}); c.on('data',d=>{slots[i]=d; panels.forEach(p=>p.draw())})}));
+  setTimeout(()=>{b.destroy(); say('Public rooms found: '+slots.filter(Boolean).length)},4000);
+}
+function leaveRoom(){
+  if(!peer) return; conns.length=0; peer.destroy(); peer=null; [...others.keys()].forEach(leave); myId='solo'; isHost=true;
+  for(const o of poops) o.owner='solo'; setMode(0); say('Playing solo.');
+}
+let mic=null, micOn=false; const voices=new Map();
+async function toggleMic(){
+  initAudio();
+  if(mic){micOn=!micOn; mic.getAudioTracks()[0].enabled=micOn}
+  else try{mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}}); micOn=true; called.clear()}
+  catch{say('Microphone blocked. Allow it in the browser.')}
+  panels.forEach(p=>p.draw());
+}
+function hear(call){
+  call.on('stream',st=>{
+    initAudio(); const el=new Audio(); el.muted=true; el.srcObject=st; // Chrome needs this to feed Web Audio
+    const p=ac.createPanner(); p.distanceModel='linear'; p.refDistance=1; p.maxDistance=16;
+    ac.createMediaStreamSource(st).connect(p).connect(ac.destination); voices.get(call.peer)?.p.disconnect(); voices.set(call.peer,{p,el});
+  });
+}
+function answer(call){ if(mic) called.add(call.peer); call.answer(mic||undefined); hear(call) }
+/* ---------- surface smears: painted by the fur shader, no extra geometry ---------- */
+function smearable(m,sm){
+  m.onBeforeCompile=s=>{
+    s.uniforms.uSm=sm;
+    s.vertexShader='varying vec3 vSm;\n'+s.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\nvSm=(modelMatrix*vec4(transformed,1.0)).xyz;');
+    s.fragmentShader='varying vec3 vSm; uniform vec4 uSm[48];\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+      float smear=0.0, grain=0.0;
+      for(int i=0;i<48;i++){vec3 d=vSm-uSm[i].xyz; float n=sin(d.x*190.0)*sin(d.y*170.0+1.0)*sin(d.z*210.0+2.0);
+        float a=1.0-smoothstep(0.6,1.0,length(d)/uSm[i].w+n*0.35); if(a>smear){smear=a; grain=n;}}
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.075,0.028,0.006)*(1.0+0.8*grain),smear*0.95);`)
+      .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,0.25,smear);');
+  };
+}
+const smp=V();
+function smears(){
+  for(const av of [...everyone().map(a=>a[1]),...npcs.map(n=>n.av)]){
+    const md=av.md; if(!md) continue;
+    md.sm.value.forEach((v,i)=>{const s=md.list[i]; if(!s) return v.set(0,-99,0,.001); smp.copy(s.p).applyMatrix4(s.c.node.matrixWorld); v.set(smp.x,smp.y,smp.z,s.r)});
+  }
+}
+/* ---------- graphics presets and FPS ---------- */
+let quality=+(stored('poopGfx')??2), showFps=false, frames=0, fpsAt=0, chirpAt=3;
+function gfx(q){
+  quality=q; store('poopGfx',q);
+  renderer.setPixelRatio(Math.min(devicePixelRatio,[.7,1,1.5,2][q]));
+  if(!renderer.xr.isPresenting) renderer.xr.setFramebufferScaleFactor([.7,.85,1,1.2][q]);
+  renderer.xr.setFoveation([1,.8,.4,0][q]);
+  sun.castShadow=q>0; sun.shadow.mapSize.setScalar([512,512,1024,2048][q]); sun.shadow.map?.dispose(); sun.shadow.map=null;
+  scene.fog.near=[18,28,35,55][q]; scene.fog.far=[48,75,110,180][q]; camera.far=scene.fog.far+10; camera.updateProjectionMatrix();
+  foliage.count=[450,650,904,904][q]; dripGeo.setDrawRange(0,[60,150,300,300][q]);
+}
+const fc=document.createElement('canvas'); fc.width=128; fc.height=48;
+const ft=new THREE.CanvasTexture(fc), fpsS=new THREE.Sprite(new THREE.SpriteMaterial({map:ft,depthTest:false}));
+fpsS.position.set(.18,.12,-.5); fpsS.scale.set(.08,.03,1); fpsS.visible=false; camera.add(fpsS);
+/* ---------- menu board, behind where you start ---------- */
+const menu=panel(0,.85,2.4,Math.PI,900,880,leather,()=>['Menu: NPCs, zoo, graphics, voice, public rooms',document.getElementById('net').textContent]);
+['gilla','gorilla','capuchin','bigscary'].forEach((k,i)=>menu.add('+ '+KINDS[k][0],6+i*223,100,219,80,()=>askSpawn(k)));
+menu.add('Clear NPCs',6,190,442,80,()=>{if(isHost)[...npcs].forEach(dropNpc)},'#8a3b2f');
+menu.add(()=>G.m===3?'Leave zoo':'Zoo escape',452,190,442,80,()=>{const v=G.m===3?0:3; isHost?setMode(v):send({t:'mode',v})},'#6b3a12');
+['Low','Medium','High','Ultra'].forEach((n,q)=>menu.add(n,6+q*179,290,175,80,()=>gfx(q),'#2d5a8a',()=>quality===q));
+menu.add('FPS',722,290,172,80,()=>{showFps=!showFps; fpsS.visible=showFps},'#555',()=>showFps);
+menu.add(()=>!mic?'Turn microphone on':micOn?'Mic LIVE (tap to mute)':'Mic muted (tap to talk)',6,390,888,80,toggleMic,()=>micOn?'#27863b':'#8a3b2f');
+menu.add('Find rooms',6,490,292,80,browse,'#2d5a8a');
+menu.add('Create public',304,490,292,80,()=>{const i=slots.findIndex(s=>!s); if(i>=0){initAudio(); connect(undefined,'PUB'+i)}});
+menu.add('Leave room',602,490,292,80,leaveRoom,'#8a3b2f');
+slots.forEach((_,i)=>menu.add(()=>slots[i]?`${slots[i].name} ${slots[i].n}/8`:'Empty slot '+(i+1),6+i%2*447,590+(i/2|0)*90,441,80,()=>{if(slots[i]){initAudio(); connect('PUB'+i)}},'#444'));
+menu.draw();
+function extras(dt){
+  zoo();
+  if(isHost) for(const n of npcs) think(n,dt);
+  for(const n of npcs){poseNpc(n,dt); if(n.av.md) tint(n.av,n.c,false); nameTag(n.av,now<n.until?n.msg:`${KINDS[n.model][0]}  ${n.hp} hp`)}
+  smears();
+  if(mic&&peer) for(const id of others.keys()) if(!called.has(id)){called.add(id); const c=peer.call(id,mic); if(c) hear(c)}
+  for(const [id,v] of voices){const av=others.get(id)?.av; if(av) place(v.p,av.vols[0].a); else{v.p.disconnect(); voices.delete(id); called.delete(id)}}
+  if(now>chirpAt){chirpAt=now+R(2,6); play('chirp',V(R(-9,9),R(2,5),R(-9,9)).add(headW),.2)}
+  frames++; if(now-fpsAt>1){ if(showFps){const g=fc.getContext('2d'); g.fillStyle='#000'; g.fillRect(0,0,128,48); g.fillStyle='#fff'; g.font='700 32px sans-serif'; g.fillText(frames+' fps',8,36); ft.needsUpdate=true} frames=0; fpsAt=now }
+}
+gfx(quality);
 let last=0;
 renderer.setAnimationLoop((ms,frame)=>{
   now=ms/1000;
@@ -1429,7 +1623,7 @@ renderer.setAnimationLoop((ms,frame)=>{
   strings.count=0;
   for(const o of poops) if(o.g.visible){updatePoop(o,dt); if(o.g.visible) drawStretch(o)}
   strings.instanceMatrix.needsUpdate=true;
-  updateGoo(dt); dry(); shower(dt); me.update(headW,headQ,hands,dt); bodyActions(dt); emitSpray(); updateSpray(dt); sync(dt); game(dt); looks(); touchPanels();
+  updateGoo(dt); dry(); shower(dt); extras(dt); me.update(headW,headQ,hands,dt); bodyActions(dt); emitSpray(); updateSpray(dt); sync(dt); game(dt); looks(); touchPanels();
   sun.position.set(5,10,3).add(headW); sun.target.position.copy(headW);
   const ear=ac?.listener;
   if(ear?.positionX){
