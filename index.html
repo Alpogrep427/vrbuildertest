@@ -889,8 +889,11 @@ function receive(id,m){
       r={av:makeAvatar(0x8a3b2f,false),hands:[-1,1].map(s=>({...handModel(s),f:[0,0,0],dirt:0})),head:V(...m.h[0]),q:new THREE.Quaternion()};
       r.hands.forEach(h=>r.av.g.add(h.mesh)); others.set(id,r);
     }
-    if(m.N){ for(const [i,model,x,z,yaw,hp,text,down] of m.N){ const n=npcs.find(n=>n.id===i)||addNpc(model,i,x,z); Object.assign(n,{net:V(x,n.pos.y,z),yaw,hp,text,textT:text?1:0,down}) }
+    if(m.N){ for(const [i,model,x,z,yaw,hp,text,down,guard] of m.N){ const n=npcs.find(n=>n.id===i)||addNpc(model,i,x,z); Object.assign(n,{net:V(x,n.pos.y,z),yaw,hp,text,textT:text?1:0,down,guard}) }
       for(const n of [...npcs]) if(!m.N.some(a=>a[0]===n.id)) dropNpc(n) }
+    if(isHost) for(const [i,at,v] of m.H||[]){const q=props.find(q=>q.id===i); if(q&&!q.holder){q.g.position.set(...at); q.v.set(...v); q.far=now}}
+    if(m.P){ for(const [i,type,at,rot] of m.P){const q=props.find(q=>q.id===i)||addProp(type,V(...at),i); if(!q.holder&&!(now-q.thrown<.4)){q.g.position.set(...at); q.g.quaternion.set(...rot)}}
+      for(const q of [...props]) if(!m.P.some(a=>a[0]===q.id)) dropProp(q) }
     r.s=m; if(m.G) Object.assign(G,m.G);
     for(const [i,p,q,size,bites,corn,a,b,st] of m.p){
       const o=poops[i]; if(o.holder||(o.owner&&o.owner!==id)) continue;
@@ -901,6 +904,9 @@ function receive(id,m){
   }
   else if(m.t==='fx') FX[m.n](...m.a.map(unpack));
   else if(m.t==='bye') leave(m.id);
+  else if(m.t==='spawn'){if(isHost) spawnAt(m.v,V(...m.p))}
+  else if(m.t==='key'){if(isHost) G.k|=1<<m.i}
+  else if(m.t==='win'){if(isHost) win()}
   else if(m.t==='npc'){if(isHost) npcCmd(m.v)}
   else if(m.t==='hurt'){if(isHost) hurt(m.id)}
   else if(m.t==='mode'){if(isHost) setMode(m.v)}
@@ -938,7 +944,7 @@ function connect(code){ // no code means host a new room
 function sync(dt){
   if(conns.length&&now-sentAt>.05){
     sentAt=now;
-    send({t:'s',N:isHost?npcs.map(n=>[n.id,n.model,+n.pos.x.toFixed(2),+n.pos.z.toFixed(2),+n.yaw.toFixed(2),n.hp,n.textT>0?n.text:'',n.down>0?1:0]):0,m:myModel,c:myColor,n:myName,G:isHost?G:0,h:[arr(headW),quat(headQ)],k:hands.map(h=>[arr(h.mesh.position),quat(h.mesh.quaternion),h.f.map(n=>+n.toFixed(2)),h.dirt]),
+    send({t:'s',H:props.filter(q=>q.holder||now-q.thrown<.2).map(q=>[q.id,arr(q.g.position),arr(q.v)]),P:isHost?props.map(q=>[q.id,q.type,arr(q.g.position),quat(q.g.quaternion)]):0,N:isHost?npcs.map(n=>[n.id,n.model,+n.pos.x.toFixed(2),+n.pos.z.toFixed(2),+n.yaw.toFixed(2),n.hp,n.textT>0?n.text:'',n.down>0?1:0,n.guard?1:0]):0,m:myModel,c:myColor,n:myName,G:isHost?G:0,h:[arr(headW),quat(headQ)],k:hands.map(h=>[arr(h.mesh.position),quat(h.mesh.quaternion),h.f.map(n=>+n.toFixed(2)),h.dirt]),
       p:poops.filter(o=>o.g.visible&&o.owner===myId).map(o=>[o.id,arr(o.g.position),quat(o.g.quaternion),o.size,o.bites,o.corn,o.a,o.b,+o.st.toFixed(3)])});
   }
   const k=Math.min(1,dt*15);
@@ -1008,7 +1014,11 @@ function track(h){ // throw velocity from a short position history
   const [p,t]=h.hist[0]; h.vel.copy(h.pos).sub(p).divideScalar(Math.max(now-t,.01));
 }
 function grip(h,down){
-  if(down&&!h.grip){h.held=nearest(h.pos); if(h.held) grab(h.held,h)}
+  if(down&&!h.grip){
+    if(!gun.holder&&gun.g.position.distanceTo(h.pos)<.22) gun.holder=h;
+    else{ h.held=nearest(h.pos); if(h.held) grab(h.held,h); else if(h.prop=props.find(q=>!q.holder&&q.g.position.distanceTo(h.pos)<q.r+.1)) h.prop.holder=h }
+  }
+  if(!down&&h.grip){ if(gun.holder===h) gun.holder=null; if(h.prop){h.prop.v.copy(h.vel); h.prop.thrown=now; h.prop.holder=null; h.prop=null} }
   if(!down&&h.grip&&h.held){release(h.held,h.vel,h); h.held=null}
   h.grip=down;
 }
@@ -1044,6 +1054,7 @@ addEventListener('keydown',e=>{
   if(!document.pointerLockElement||e.repeat) return;
   if(e.code==='KeyP') poopNow();
   if(e.code==='KeyM') setMirror(!mirrorOn);
+  if(e.code==='KeyG') gun.desk=!gun.desk; if(e.code==='KeyR'&&gun.desk) fire(); if(e.code==='KeyT') cycle();
   if(e.code==='KeyB'){slapUntil=now+.15; fx('fart',myId)}
 });
 addEventListener('keyup',e=>keys[e.code]=false);
@@ -1310,7 +1321,7 @@ function looks(){
 /* ---------- games: the host is the referee ---------- */
 const G={m:0,it:[],hot:'',t:0};
 let passAt=0, hudText='';
-const setMode=v=>Object.assign(G,{m:v,it:[],hot:'',t:4});
+const setMode=v=>Object.assign(G,{m:v,it:[],hot:'',t:4,k:0,won:0});
 const tags=(from,av)=>(from===myId?hands:others.get(from).hands).some(h=>touch(av,h.mesh.position,.1,[]));
 function boom(id){
   const av=avatarOf(id);
@@ -1338,7 +1349,7 @@ function game(dt){
   const holder=G.m===2&&avatarOf(G.hot), s=Math.max(0,Math.ceil(G.t));
   hotLog.visible=!!holder;
   if(holder){hotLog.position.copy(holder.vols[0].a); hotLog.position.y+=.47; hotLog.rotation.y=now*3; hotLog.material.emissive.setRGB(Math.max(0,Math.sin(now*(30-G.t)))*.7,0,0)}
-  const text=!G.m?'':G.m===1?(!G.it.length?'Poop tag starts in '+s:ids.length>1&&G.it.length===ids.length?'Everyone is infected!':G.it.includes(myId)?'You’re infected. Tag them!':'Run! Clean players: '+(ids.length-G.it.length))
+  const text=G.m===3?(G.won?'YOU ESCAPED!':G.k===7?'Gate open. Run!':'Keys '+[1,2,4].filter(b=>G.k&b).length+'/3. Avoid the guards!'):!G.m?'':G.m===1?(!G.it.length?'Poop tag starts in '+s:ids.length>1&&G.it.length===ids.length?'Everyone is infected!':G.it.includes(myId)?'You’re infected. Tag them!':'Run! Clean players: '+(ids.length-G.it.length))
     :(!G.hot?'Next logtato in '+s:(G.hot===myId?'YOU have the hot logtato! ':'Hot logtato: ')+s);
   hud.visible=!!text;
   if(text!==hudText){hudText=text; const g=hc.getContext('2d'); g.fillStyle='#3d200a'; g.fillRect(0,0,640,64); g.fillStyle='#ffd633'; g.font='700 36px Fredoka,sans-serif'; g.textAlign='center'; g.fillText(text,320,45); ht.needsUpdate=true}
@@ -1385,7 +1396,7 @@ const rgb=[0,0,0], setRGB=()=>myColor='#'+rgb.map(v=>v.toString(16).padStart(2,'
 });
 pc.add('',6,775,200,60,()=>{},()=>myColor||'#666');
 pc.add('Reset to original fur',212,775,682,60,()=>{rgb.fill(0); myColor=0});
-['Sandbox','Poop tag','Hot logtato'].forEach((n,v)=>pc.add(n,6+v*223,839,219,76,()=>isHost?setMode(v):send({t:'mode',v}),'#6b3a12',()=>G.m===v));
+['Sandbox','Poop tag','Hot logtato','Zoo Escape'].forEach((n,v)=>pc.add(n,6+v*223,839,219,76,()=>isHost?setMode(v):send({t:'mode',v}),'#6b3a12',()=>G.m===v));
 /* ---------- surface smears: painted by the fur's own shader, so they follow the rig ---------- */
 function gooSetup(av,m){
   av.goo??=Array.from({length:32},()=>new THREE.Vector4()); av.goo.forEach(v=>v.w=0); av.gn=0; av.vc=null;
@@ -1409,7 +1420,7 @@ function gooAdd(av,at,r){
 
 /* ---------- NPCs: real rigs walking on their two arms ---------- */
 const KIND={gorilla:[.6,'curious','Welcome, friend!'],capuchin:[1,'shy','Eek! Personal space!'],bigscary:[.5,'bold','I SEE YOU.'],gilla:[.75,'curious','Blub. Hi.']};
-const LINES={near:['Oh, hi!','New face?','*sniffs*','Got snacks?'],hit:['HEY!','Not the fur!','EW. Why?!','Rude!','My good side!'],miss:['Whoa!','Watch it!','Ha, missed!'],smell:['What stinks?','Who left that?'],bump:['Move it.','Sup?','My spot!'],idle:['Hmm…','La la la','Nice day'],down:['I need a bath…','Tell my fur…']};
+const LINES={alert:['STOP!','Back in your pen!','Escapee!'],near:['Oh, hi!','New face?','*sniffs*','Got snacks?'],hit:['HEY!','Not the fur!','EW. Why?!','Rude!','My good side!'],miss:['Whoa!','Watch it!','Ha, missed!'],smell:['What stinks?','Who left that?'],bump:['Move it.','Sup?','My spot!'],idle:['Hmm…','La la la','Nice day'],down:['I need a bath…','Tell my fur…']};
 const npcs=[]; let npcN=0;
 function addNpc(model,id='npc'+ ++npcN,x=headW.x+R(-1.5,1.5),z=headW.z-2){
   const av=makeAvatar(0,false), hs=[-1,1].map(q=>({...handModel(q),f:[.4,.4,.3],dirt:0,plant:null,from:V(),t:1}));
@@ -1417,9 +1428,9 @@ function addNpc(model,id='npc'+ ++npcN,x=headW.x+R(-1.5,1.5),z=headW.z-2){
   const n={id,model,av,hs,pos:V(x,0,z),yaw:R(-3,3),hp:100,text:'',textT:0,down:0,flee:0,goal:null}; npcs.push(n); return n;
 }
 function dropNpc(n){ n.av.g.removeFromParent(); n.hs.forEach(h=>h.mesh.removeFromParent()); npcs.splice(npcs.indexOf(n),1) }
-function npcCmd(v){ if(!v) [...npcs].forEach(dropNpc); else if(npcs.length<8) addNpc(v) }
+function npcCmd(v){ if(!v) clearAll(); else if(npcs.length<8) addNpc(v) }
 function talk(n,key){ if(n.textT>0&&key!=='hit'&&key!=='down') return; const L=key==='near'?[...LINES.near,KIND[n.model][2]]:LINES[key]; n.text=L[Math.random()*L.length|0]; n.textT=2.5 }
-function hurt(id){ const n=npcs.find(n=>n.id===id); if(!n||n.down>0) return; n.hp-=20; n.flee=KIND[n.model][1]==='bold'?0:2.5; talk(n,n.hp>0?'hit':'down'); if(n.hp<=0) n.down=6 }
+function hurt(id){ const n=npcs.find(n=>n.id===id); if(!n||n.down>0) return; if(n.guard){n.down=5; return talk(n,'down')} n.hp-=20; n.flee=KIND[n.model][1]==='bold'?0:2.5; talk(n,n.hp>0?'hit':'down'); if(n.hp<=0) n.down=6 }
 function think(n,dt){
   if(n.down>0){ if((n.down-=dt)<=0) n.hp=100; return false }
   const [speed,mood]=KIND[n.model], far=q=>Math.hypot(q.x-n.pos.x,q.z-n.pos.z);
@@ -1428,7 +1439,8 @@ function think(n,dt){
   const junk=poops.find(o=>o.g.visible&&!o.holder&&far(o.g.position)<4);
   let face, sp=0;
   if(junk&&junk.v.lengthSq()>4&&far(junk.g.position)<1.2){ talk(n,'miss'); if(mood==='shy') n.flee=2 }
-  if(n.flee>0){ n.flee-=dt; face=away(who); sp=speed*1.5 }
+  if(n.guard){ const prey=G.m===3&&d<5&&Math.abs(who.x-30)<9&&Math.abs(who.z+4)<9; if(prey) talk(n,'alert'); else if(!n.goal||far(n.goal)<.5||Math.random()<dt*.2) n.goal=V(30+R(-7,7),0,-4+R(-7,7)); face=prey?who:n.goal; sp=prey?1.1:.6 }
+  else if(n.flee>0){ n.flee-=dt; face=away(who); sp=speed*1.5 }
   else if(d<2.5){ talk(n,'near'); face=mood==='shy'&&d<1.5?away(who):who; sp=(mood==='shy'&&d<1.5)||(mood==='bold'&&d>.9)?speed:0 }
   else if(junk&&mood!=='shy'){ face=junk.g.position; sp=far(face)>.8?speed:0; if(!sp) talk(n,'smell') }
   else { if(!n.goal||far(n.goal)<.4||Math.random()<dt*.1) n.goal=V(n.pos.x+R(-4,4),0,n.pos.z+R(-4,4)); face=n.goal; sp=speed*.6; if(Math.random()<dt*.05) talk(n,'idle') }
@@ -1454,7 +1466,7 @@ function npcTick(dt){
     });
     const head=n.pos.clone().addScaledVector(f,.1); head.y+=(n.down>0?.25:.56)+Math.sin(Math.min(n.hs[0].t,n.hs[1].t)*Math.PI)*.03;
     n.av.update(head,new THREE.Quaternion().setFromEuler(new THREE.Euler(n.down>0?-1.1:0,n.yaw,0,'YXZ')),n.hs,dt);
-    nameTag(n.av,n.textT>0?n.text:'HP '+n.hp);
+    nameTag(n.av,n.textT>0?n.text:n.guard?'GUARD':'HP '+n.hp);
   }
   fpsN++; const t=performance.now(); if(t-fpsT>500){ fps=Math.round(fpsN*1000/(t-fpsT)); fpsT=t; fpsN=0; if(showFps) station.draw() }
 }
@@ -1468,12 +1480,98 @@ function setQuality(q){
   camera.far=[70,130,220,220][q]; camera.updateProjectionMatrix(); scene.fog.near=[18,28,35,45][q]; scene.fog.far=[65,100,110,160][q];
   showerRain.geometry.setDrawRange(0,[60,140,300,300][q]);
 }
-const station=panel(-2.35,.73,-.38,.98,600,750,leather,()=>['NPCs & graphics',showFps?fps+' FPS':'Spawn up to 8']);
-[['gorilla','Gorilla Tag'],['capuchin','Capuchin'],['bigscary','Big Scary'],['gilla','Gilla']].forEach(([v,label],i)=>station.add(label,10+i%2*295,110+(i>>1)*90,285,80,()=>!peer||isHost?npcCmd(v):send({t:'npc',v})));
-station.add('Clear NPCs',10,290,580,80,()=>!peer||isHost?npcCmd(''):send({t:'npc',v:''}),'#8a3b2f');
+const ITEMS=[['gorilla','Gorilla Tag'],['capuchin','Capuchin'],['bigscary','Big Scary'],['gilla','Gilla'],['crate','Crate'],['barrel','Barrel'],['ball','Beach ball'],['banana','Banana'],['cone','Cone'],['duck','Duck'],['remove','Remover']];
+const station=panel(-2.35,.73,-.38,.98,600,750,leather,()=>['Spawn gun menu',showFps?fps+' FPS':'Grab the gun, pull trigger']);
+ITEMS.forEach(([v,label],i)=>station.add(label,8+i%4*148,100+(i>>2)*78,142,72,()=>{gun.item=i; screen()},'#2f6b35',()=>gun.item===i));
+station.add('Clear all',452,256,142,72,()=>!peer||isHost?clearAll():send({t:'npc',v:''}),'#8a3b2f');
 ['Low','Medium','High','Ultra'].forEach((n,q)=>station.add(n,10+q*147,420,139,80,()=>setQuality(q),'#2d5a8a',()=>quality===q));
 station.add('Show FPS',10,520,580,80,()=>showFps=!showFps,'#555',()=>showFps);
-station.draw();
+
+/* ---------- spawn gun ---------- */
+const std=(color,o)=>new THREE.MeshStandardMaterial({color,roughness:.5,...o}), glow=std(0x44e0ff,{emissive:0x22bbee}), orange=std(0xff7a1a), yellow=std(0xffd21f), white=std(0xf4f4f4);
+const at3=(parent,geo,m,x=0,y=0,z=0)=>{const o=part(geo,m,parent); o.position.set(x,y,z); return o};
+const lathe=pts=>new THREE.LatheGeometry(pts.map(q=>new THREE.Vector2(...q)),20), ring=(r,t)=>new THREE.TorusGeometry(r,t,8,24);
+const gun={g:new THREE.Group(),holder:null,desk:false,item:0,trig:false,next:false,cool:0}; scene.add(gun.g);
+const sc=document.createElement('canvas'); sc.width=256; sc.height=80; const sm=new THREE.CanvasTexture(sc);
+{ const sh=new THREE.Shape([[-.1,.035],[.07,.035],[.095,.005],[.05,-.005],[.085,-.11],[.035,-.118],[0,-.02],[-.1,-.012]].map(q=>new THREE.Vector2(...q)));
+  at3(gun.g,new THREE.ExtrudeGeometry(sh,{depth:.028,bevelThickness:.006,bevelSize:.006}).rotateY(-Math.PI/2),std(0xe8552d,{metalness:.4}),.014);
+  at3(gun.g,new THREE.CylinderGeometry(.018,.022,.14,16).rotateX(Math.PI/2),showerSteel,0,.012,-.165);
+  for(const z of[-.13,-.165,-.2]) at3(gun.g,ring(.028,.006),glow,0,.012,z);
+  at3(gun.g,new THREE.SphereGeometry(.017,12,8),glow,0,.012,-.24);
+  at3(gun.g,new THREE.PlaneGeometry(.085,.027),new THREE.MeshBasicMaterial({map:sm,toneMapped:false}),0,.068,.03).rotation.x=-.5;
+  at3(scene,new THREE.CylinderGeometry(.09,.13,.58,20),showerSteel,.6,.29,-1.4) }
+function screen(){const g=sc.getContext('2d'); g.fillStyle='#062a33'; g.fillRect(0,0,256,80); g.fillStyle='#7ff3ff'; g.font='700 40px sans-serif'; g.textAlign='center'; g.fillText(ITEMS[gun.item][1],128,54,250); sm.needsUpdate=true} screen(); station.draw();
+function cycle(){gun.item=(gun.item+1)%ITEMS.length; screen(); station.draw()}
+const beam=at3(scene,new THREE.CylinderGeometry(.008,.008,1,6),glow); beam.visible=false;
+function fire(){
+  if(now-gun.cool<.35) return; gun.cool=now;
+  const dir=V(0,0,-1).applyQuaternion(gun.g.quaternion), from=gun.g.position.clone().addScaledVector(dir,.25);
+  const c=cast(from,.03,dir.clone().multiplyScalar(12)), to=c?c.point.clone():from.clone().addScaledVector(dir,4), v=ITEMS[gun.item][0];
+  beam.visible=true; bone(beam,from,to); play('throw',from);
+  !peer||isHost?spawnAt(v,to):send({t:'spawn',v,p:arr(to)});
+}
+function spawnAt(v,to){
+  if(v==='remove'){ const n=npcs.find(n=>!n.guard&&n.av.vols[1].a.distanceTo(to)<.9); if(n) return dropNpc(n); const q=props.find(q=>q.g.position.distanceTo(to)<.6); if(q) dropProp(q) }
+  else if(KIND[v]){ if(npcs.length<12) addNpc(v,undefined,to.x,to.z).pos.y=to.y }
+  else{ if(props.length>=20) dropProp(props[0]); addProp(v,to.clone().add(V(0,.4,0))) }
+}
+const props=[], RAD={crate:.16,barrel:.18,ball:.16,banana:.05,cone:.16,duck:.11}; let propN=0;
+function addProp(type,at,id='p'+ ++propN){
+  const g=new THREE.Group(), A=(...a)=>at3(g,...a);
+  if(type==='crate'){ A(new THREE.BoxGeometry(.28,.28,.28),mat(WOOD)); for(const a of[-.14,.14]) for(const b of[-.14,.14]){A(new THREE.BoxGeometry(.035,.315,.035),leather,a,0,b); A(new THREE.BoxGeometry(.315,.035,.035),leather,0,a,b); A(new THREE.BoxGeometry(.035,.035,.315),leather,a,b)} }
+  if(type==='barrel'){ A(lathe([[0,-.18],[.12,-.18],[.15,-.07],[.15,.07],[.12,.18],[0,.18]]),mat(WOOD)); for(const y of[-.11,.11]) A(ring(.147,.01).rotateX(Math.PI/2),showerSteel,0,y) }
+  if(type==='ball') A(new THREE.SphereGeometry(.16,24,16),std(0xffffff,{map:canvasTex(96,32,c=>['#e33','#fff','#26c','#fc2','#2a4','#fff'].forEach((k,i)=>{c.fillStyle=k; c.fillRect(i*16,0,16,32)}))}));
+  if(type==='banana'){ A(new THREE.TorusGeometry(.1,.022,10,24,1.9).rotateZ(-2.52),yellow,0,.08); for(const x of[-.08,.08]) A(new THREE.SphereGeometry(.013,8,6),leather,x,.02) }
+  if(type==='cone'){ A(new THREE.BoxGeometry(.24,.025,.24),orange,0,-.15); A(lathe([[.095,-.14],[.018,.17],[0,.17]]),orange); A(lathe([[.067,-.05],[.047,.02]]),white) }
+  if(type==='duck'){ A(new THREE.SphereGeometry(.1,20,14).scale(1,.8,1.2),yellow,0,-.02); A(new THREE.SphereGeometry(.063,18,12),yellow,0,.09,-.06); A(new THREE.ConeGeometry(.028,.06,10).rotateX(-Math.PI/2).scale(1,.5,1),orange,0,.08,-.135); A(new THREE.ConeGeometry(.04,.08,10).rotateX(1),yellow,0,.02,.12); for(const x of[-.028,.028]) A(new THREE.SphereGeometry(.009,8,6),leather,x,.11,-.115) }
+  g.position.copy(at); scene.add(g); const q={id,type,g,v:V(),r:RAD[type],holder:null,far:0,thrown:0}; props.push(q); return q;
+}
+function dropProp(q){ q.g.removeFromParent(); props.splice(props.indexOf(q),1) }
+function clearAll(){ npcs.filter(n=>!n.guard).forEach(dropNpc); [...props].forEach(dropProp) }
+function gunTick(dt){
+  const h=gun.holder||(gun.desk?hands[1]:null);
+  if(h){ gun.g.quaternion.copy(h.mesh.quaternion); gun.g.position.set(0,.02,-.03).applyQuaternion(h.mesh.quaternion).add(h.pos) } else { gun.g.position.set(.6,.72,-1.4); gun.g.quaternion.identity() }
+  if(gun.holder){ const t=(h.pad?.buttons[0]?.value||0)>.6, x=!!h.pad?.buttons[3]?.pressed; if(t&&!gun.trig) fire(); if(x&&!gun.next) cycle(); gun.trig=t; gun.next=x }
+  if(now-gun.cool>.12) beam.visible=false;
+  for(const q of props){
+    if(q.holder){ q.g.position.copy(q.holder.pos); q.g.quaternion.copy(q.holder.mesh.quaternion) }
+    else if((!peer||isHost)&&now-q.far>.25){
+      q.v.y-=9.8*dt; q.g.position.addScaledVector(q.v,dt); const c=contact(q.g.position,q.r);
+      if(c){ const into=q.v.dot(c.n); if(into<0) q.v.addScaledVector(c.n,-into*(q.type==='ball'?1.75:1.25)); q.v.multiplyScalar(.98); q.g.position.copy(c.point).addScaledVector(c.n,q.r) }
+      q.g.rotation.x+=q.v.z*dt*2; q.g.rotation.z-=q.v.x*dt*2;
+      if(q.v.length()>2.5) for(const n of npcs) if(n.av.vols[1].a.distanceTo(q.g.position)<q.r+.2){hurt(n.id); q.v.multiplyScalar(-.3)}
+    }
+  }
+}
+
+/* ---------- Zoo Escape ---------- */
+for(const [x,z,w,d] of [[30,-13,18,.4],[21,-4,.4,18],[39,-4,.4,18],[24.75,5,7.5,.4],[35.25,5,7.5,.4]]) box(x,1.5,z,w,3,d,STONE);
+box(30,1.5,5,3,3,.2,WOOD); const gate=boxes[boxes.length-1].p;
+for(const [x,z] of [[24.5,-9.5],[35.5,-9.5],[35.5,1]]){ // open-fronted enclosures
+  for(const y of[.45,.9]){ box(x,y,z-2,4,.08,.08,WOOD,0,true); box(x-2,y,z,.08,.08,4,WOOD,0,true); box(x+2,y,z,.08,.08,4,WOOD,0,true) }
+  for(let i=0;i<=8;i++) for(const [a,b] of [[i/2-2,-2],[-2,i/2-2],[2,i/2-2]]) at3(scene,new THREE.CylinderGeometry(.04,.05,1.05,8),mat(WOOD),x+a,.52,z+b) }
+box(25,1,1,2.4,2,1.6,PINK); box(25,2.15,1,2.8,.3,2,YELLOW);
+for(const [x,z] of [[28,-7],[33,-4],[27,-2],[32,3]]){ at3(scene,new THREE.CylinderGeometry(.1,.16,1.4,8),mat(WOOD),x,.7,z); at3(scene,new THREE.IcosahedronGeometry(.8,1),std(0x3f7d2c,{flatShading:true}),x,1.9,z) }
+at3(scene,new THREE.PlaneGeometry(3,18).rotateX(-Math.PI/2),mat(YELLOW),30,.012,-4);
+const zooKeys=[[24.5,-10],[35.5,-10],[35.5,1]].map(([x,z])=>{const g=new THREE.Group(); scene.add(g); g.position.set(x,.8,z); const gold=std(0xffc526,{metalness:.9,roughness:.25,emissive:0x553300});
+  at3(g,ring(.07,.02),gold,0,.08); at3(g,new THREE.CylinderGeometry(.018,.018,.18,8),gold,0,-.08); for(const y of[-.16,-.11]) at3(g,new THREE.BoxGeometry(.06,.025,.02),gold,.035,y); return g});
+let zooMode=0, zooWon=0;
+const warp=(x,z)=>{shift(V(x-headW.x,-rig.position.y,z-headW.z)); lastRig.copy(rig.position); hv.length=0};
+function win(){ if(!G.won){G.won=1; G.t=8} }
+function zooTick(dt){
+  const boss=!peer||isHost;
+  if(G.m!==zooMode){ if(G.m===3) warp(30,-11); else if(zooMode===3) warp(0,0); zooMode=G.m;
+    if(boss){ npcs.filter(n=>n.zoo).forEach(dropNpc);
+      if(G.m===3) [['bigscary',30,2,1],['gorilla',26,-4,1],['gorilla',34,-5,1],['capuchin',24.5,-9],['gilla',35.5,-9]].forEach(([m,x,z,guard])=>Object.assign(addNpc(m,undefined,x,z),{zoo:true,guard:!!guard})) } }
+  gate.y+=((G.m===3&&G.k!==7?1.5:-1.6)-gate.y)*Math.min(1,2*dt);
+  zooKeys.forEach((k,i)=>{ k.visible=G.m===3&&!(G.k&1<<i); k.rotation.y+=2*dt;
+    if(k.visible&&[headW,hands[0].pos,hands[1].pos].some(q=>q.distanceTo(k.position)<.45)){ play('gulp',k.position); boss?G.k|=1<<i:send({t:'key',i}) } });
+  if(G.m!==3) return;
+  if(G.won){ zooWon=1; if(boss&&(G.t-=dt)<=0){setMode(3); zooMode=0} return }
+  if(zooWon){zooWon=0; warp(30,-11)}
+  if(npcs.some(n=>n.guard&&!n.down&&Math.hypot(n.pos.x-headW.x,n.pos.z-headW.z)<.7)){ play('slap',headW); warp(30,-11) }
+  if(G.k===7&&headW.z>5.5) boss?win():send({t:'win'});
+}
 
 let mirrorOn=stored('poopMirror')!=='off';
 const mirrorBtn=document.getElementById('mirror'), mirrorLabel=()=>'Mirror: '+(mirrorOn?'on':'off');
@@ -1522,7 +1620,7 @@ renderer.setAnimationLoop((ms,frame)=>{
   strings.count=0;
   for(const o of poops) if(o.g.visible){updatePoop(o,dt); if(o.g.visible) drawStretch(o)}
   strings.instanceMatrix.needsUpdate=true;
-  updateGoo(dt); dry(); showerTick(dt); npcTick(dt); me.update(headW,headQ,hands,dt); bodyActions(dt); emitSpray(); updateSpray(dt); sync(dt); game(dt); looks(); touchPanels();
+  updateGoo(dt); dry(); showerTick(dt); npcTick(dt); gunTick(dt); zooTick(dt); me.update(headW,headQ,hands,dt); bodyActions(dt); emitSpray(); updateSpray(dt); sync(dt); game(dt); looks(); touchPanels();
   sun.position.set(5,10,3).add(headW); sun.target.position.copy(headW);
   const ear=ac?.listener;
   if(ear?.positionX){
