@@ -19,10 +19,11 @@ input{font:700 16px Fredoka,system-ui;width:4.5em;text-transform:uppercase;borde
 <div id="ui">
 <h1>Poop Sandbox</h1>
 <p>In VR, push off the world with your hands to move. Grip to grab, let go to throw, press it on things to smear, and bring it to your mouth three times to eat it.</p>
-<p>On a computer, click the world, then use WASD and Space. Hold the mouse to grab, release to throw, press E to eat. P poops, hold F to spray, B slaps your belly, right mouse rubs it on yourself. In VR, X or a tap of A poops, and holding A sprays diarrhea behind you (bend over and look down to aim higher). Grip curls your pinky, trigger your pointer finger, and A, B, X or Y your thumb. Grab it with both hands and pull to stretch it apart (PC: hold R while carrying it). A mirror stands to your right.</p>
+<p>On a computer, click the world, then use WASD and Space. Hold the mouse to grab, release to throw, press E to eat. P poops, hold F to spray, M turns the mirror on or off, B slaps your belly, right mouse rubs it on yourself. In VR, X or a tap of A poops, and holding A sprays diarrhea behind you (bend over and look down to aim higher). Grip curls your pinky, trigger your pointer finger, and A, B, X or Y your thumb. Grab it with both hands and pull to stretch it apart (PC: hold R while carrying it). A mirror stands to your right.</p>
 <p>The computer (left) joins codes, changes your color and starts Poop Tag or Hot Logtato. The wardrobe (right) changes your model. Touch them in VR, or aim and click.</p>
 <p style="font-size:11px">Models (CC BY 4.0, Sketchfab): Cooldude16, SlurpyVR, zanman730, Buddeh.</p>
-<button id="vr" disabled>Enter VR</button>
+<button id="vr" disabled>Enter VR</button> <button id="mirror">Mirror: on</button>
+<div>Name <input id="name" maxlength="12" style="width:9em;text-transform:none"></div>
 <div><button id="host">Host room</button> <input id="code" maxlength="4" placeholder="CODE"> <button id="join">Join</button></div><p id="net">Playing solo.</p>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
@@ -88,7 +89,7 @@ function box(x,y,z,sx,sy,sz,c,tilt=0,wood=false){
   for(let i=0;i<24;i++) uv.setXY(i,uv.getX(i)*dims[i>>2][0],uv.getY(i)*dims[i>>2][1]);
   const m=new THREE.Mesh(geo,mat(c)); m.position.set(x,y,z); m.rotation.x=tilt; m.castShadow=m.receiveShadow=true; scene.add(m);
   const h=V(sx/2,sy/2,sz/2);
-  boxes.push({id:boxes.length,p:m.position,q:m.quaternion,iq:m.quaternion.clone().invert(),h,nh:h.clone().negate(),wood});
+  boxes.push({rad:h.length(),id:boxes.length,p:m.position,q:m.quaternion,iq:m.quaternion.clone().invert(),h,nh:h.clone().negate(),wood});
 }
 rng=lcg(7); // same world for every player
 const GRASS=0x6ccf5a, WOOD=0xc98a4b, STONE=0x8fa6d9, PINK=0xb5705c, YELLOW=0xc8ad74;
@@ -150,6 +151,7 @@ function sd(b,p,n){
 function contact(p,r){
   let hit=null; const n=V();
   for(const b of boxes){
+    if(p.distanceToSquared(b.p)>(b.rad+r)**2) continue;
     const d=sd(b,p,n);
     if(d<r){p.addScaledVector(n,r-d); hit={n:n.clone(),point:p.clone().addScaledVector(n,-r),b}}
   }
@@ -231,7 +233,7 @@ function paint(f,r,draw){
       m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(f.right,f.up,f.n)).premultiply(f.b.q);
       m.receiveShadow=true; scene.add(m);
       t={m,map,g:c.getContext('2d'),i,j,h,wet:now}; tiles.set(key,t);
-      if(tiles.size>120){const [k,old]=tiles.entries().next().value; scene.remove(old.m); old.map.dispose(); old.m.geometry.dispose(); old.m.material.dispose(); tiles.delete(k)}
+      if(tiles.size>160){const [k,old]=tiles.entries().next().value; scene.remove(old.m); old.map.dispose(); old.m.geometry.dispose(); old.m.material.dispose(); tiles.delete(k)}
     }
     let s=seed; rng=()=>(s=s*48271%2147483647)/2147483647; // same shape on every tile it crosses
     t.g.save(); t.g.translate(-t.i*PPM,(t.j+t.h)*PPM); draw(t.g); t.g.restore();
@@ -455,6 +457,7 @@ function updatePoop(o,dt){
     let touched=null; const steps=Math.ceil(o.v.length()*dt/.04)||1;
     for(let i=0;i<steps;i++){
       p.addScaledVector(o.v,dt/steps);
+      if(o.v.lengthSq()>2.25&&now>o.splatAt&&hitPlayers(o)) break;
       const c=contact(p,.032*o.size);
       if(!c) continue;
       touched=c;
@@ -482,12 +485,6 @@ function updatePoop(o,dt){
         o.trail.copy(touched.point);
         if(o.size<.35) remove(o);
       }
-    }
-    if(o.v.length()>1.5&&now>o.splatAt) for(const [id,av] of everyone()){ // thrown at another player
-      if(id===myId) continue;
-      const t=touch(av,p,.04,[]); if(!t) continue;
-      o.splatAt=now+.4; for(let j=0;j<7;j++) bodyHit(id,av,t,R(.015,.04)*o.size,o.corn,.06);
-      fx('snd','splat',p); o.v.multiplyScalar(.15); break;
     }
     if(o.spin.lengthSq()>.01) o.g.rotateOnWorldAxis(o.spin.clone().normalize(),o.spin.length()*dt);
     if(p.y<-5) remove(o);
@@ -555,20 +552,116 @@ function touch(av,p,reach,skip){ // nearest body surface to p
   });
   return best;
 }
-function decal(av,vi,lp,ln,r,corn){
-  const m=new THREE.Mesh(globGeo,poopMat); m.position.copy(lp); m.quaternion.setFromUnitVectors(V(0,0,1),ln); m.rotateZ(R(0,6)); m.scale.setScalar(r);
-  if(corn&&Math.random()<.25){const k=new THREE.Mesh(kernelGeo,cornMat); k.position.z=.3; k.scale.setScalar(.25); m.add(k)}
-  if(av.local&&vi===0) m.traverse(o=>o.layers.set(3));
-  av.anchors[vi].add(m); av.decals.push(m); if(av.decals.length>90) av.decals.shift().removeFromParent();
+// ---- colliders made from the model's own triangles, each one riding on its bone
+const cellKey=(x,y,z)=>(x+512)+(y+512)*1024+(z+512)*1048576;
+function colliders(m,arms){
+  const list=[], byNode=new Map(), to=new THREE.Matrix4();
+  m.updateMatrixWorld(true);
+  const colFor=node=>{
+    let c=byNode.get(node); if(c) return c;
+    const s=node.matrixWorld.getMaxScaleOnAxis();
+    c={node,s,cell:.05/s,pad:.055/s,arm:-1,tris:[],cells:new Map(),box:new THREE.Box3(),inv:new THREE.Matrix4()};
+    for(let p=node;p;p=p.parent) arms.forEach((a,i)=>{if(a.includes(p)) c.arm=i});
+    byNode.set(node,c); list.push(c); return c;
+  };
+  m.traverse(mesh=>{
+    if(!mesh.isMesh) return;
+    const g=mesh.geometry, pos=g.attributes.position, ix=g.index, si=g.attributes.skinIndex, sw=g.attributes.skinWeight;
+    for(let f=0,n=ix?ix.count:pos.count;f<n;f+=3){
+      const ids=[0,1,2].map(k=>ix?ix.getX(f+k):f+k);
+      let node=mesh, move=null;
+      if(mesh.isSkinnedMesh){ // the bone that pulls hardest on this triangle owns it
+        const sum=new Map(); for(const i of ids) for(let k=0;k<4;k++){const b=si.getComponent(i,k); sum.set(b,(sum.get(b)||0)+sw.getComponent(i,k))}
+        let best=0,most=-1; for(const [b,w] of sum) if(w>most){best=b; most=w}
+        node=mesh.skeleton.bones[best]; move=to.multiplyMatrices(mesh.skeleton.boneInverses[best],mesh.bindMatrix);
+      }
+      const pts=ids.map(i=>{const p=V().fromBufferAttribute(pos,i); return move?p.applyMatrix4(move):p});
+      const tri=new THREE.Triangle(...pts), nrm=tri.getNormal(V()); if(!nrm.lengthSq()) continue;
+      const c=colFor(node), mid=tri.getMidpoint(V()), t={tri,mid,n:nrm,rad:Math.max(...pts.map(p=>p.distanceTo(mid)))};
+      c.tris.push(t);
+      const bb=new THREE.Box3().setFromPoints(pts).expandByScalar(c.pad); c.box.union(bb);
+      const lo=bb.min.divideScalar(c.cell).floor(), hi=bb.max.divideScalar(c.cell).floor();
+      for(let x=lo.x;x<=hi.x;x++) for(let y=lo.y;y<=hi.y;y++) for(let z=lo.z;z<=hi.z;z++){
+        const k=cellKey(x,y,z); let a=c.cells.get(k); if(!a) c.cells.set(k,a=[]); a.push(t);
+      }
+    }
+  });
+  return list;
 }
-function bodyHit(id,av,t,r,corn,jitter=0){
-  const a=av.anchors[t.i], lp=a.worldToLocal(t.point.clone()), ln=t.n.clone().applyQuaternion(a.quaternion.clone().invert());
-  if(jitter) lp.add(V(R(-1,1),R(-1,1),R(-1,1)).projectOnPlane(ln).multiplyScalar(jitter));
-  fx('decal',id,t.i,lp,ln,r,corn);
+function poseColliders(av){ // once a frame, and only for players something is near
+  const md=av.md; if(md.at===now) return; md.at=now;
+  if(av.local){md.head.scale.copy(md.hs); md.head.updateWorldMatrix(false,true)} // your head is shrunk so you can see
+  for(const c of md.col){c.inv.copy(c.node.matrixWorld).invert(); c.s=c.node.matrixWorld.getMaxScaleOnAxis()}
+  if(av.local){md.head.scale.setScalar(.001); md.head.updateWorldMatrix(false,true)}
+}
+const hl=V(), hq=V();
+// nearest point of a player's body within reach of p (reach up to .055)
+function hit(av,p,reach,skipArm=-1){
+  const md=av.md;
+  if(!md?.col){ // model not loaded yet: use the simple capsules
+    const t=touch(av,p,reach,skipArm<0?[]:[2+2*skipArm,3+2*skipArm]); if(!t) return null;
+    const a=av.anchors[t.i]; return {name:'',i:t.i,s:1,at:t.point,point:a.worldToLocal(t.point.clone()),n:t.n.applyQuaternion(a.quaternion.clone().invert())};
+  }
+  poseColliders(av);
+  let best=null, bd=reach;
+  md.col.forEach((c,i)=>{
+    if(skipArm>=0&&c.arm===skipArm) return;
+    hl.copy(p).applyMatrix4(c.inv); if(!c.box.containsPoint(hl)) return;
+    const near=c.cells.get(cellKey(Math.floor(hl.x/c.cell),Math.floor(hl.y/c.cell),Math.floor(hl.z/c.cell))); if(!near) return;
+    for(const t of near){
+      const lim=t.rad+bd/c.s; if(hl.distanceToSquared(t.mid)>lim*lim) continue;
+      t.tri.closestPointToPoint(hl,hq); const d=hq.distanceTo(hl)*c.s;
+      if(d<bd){bd=d; best={name:md.name,i,s:c.s,n:t.n,point:hq.clone()}}
+    }
+  });
+  if(best) best.at=best.point.clone().applyMatrix4(md.col[best.i].node.matrixWorld);
+  return best;
+}
+function surface(av){ // a random spot on the body
+  if(av.md?.col){
+    const col=av.md.col; let k=Math.random()*col.reduce((a,c)=>a+c.tris.length,0), i=0;
+    while(k>=col[i].tris.length) k-=col[i++].tris.length;
+    const t=col[i].tris[k|0]; return {name:av.md.name,i,s:col[i].s,point:t.mid.clone(),n:t.n};
+  }
+  const i=Math.random()*6|0, v=av.vols[i], n=V(R(-1,1),R(-1,1),R(-1,1)).normalize(), a=av.anchors[i];
+  return {name:'',i,s:1,point:a.worldToLocal(v.a.clone().lerp(v.b,Math.random()).addScaledVector(n,v.r)),n:n.applyQuaternion(a.quaternion.clone().invert())};
+}
+const dummy=new THREE.Object3D(), ZAXIS=V(0,0,1);
+function decal(av,name,i,lp,ln,r,corn){
+  if(!name){
+    const m=new THREE.Mesh(globGeo,poopMat); m.position.copy(lp); m.quaternion.setFromUnitVectors(ZAXIS,ln); m.scale.setScalar(r);
+    if(av.local&&i===0) m.layers.set(3);
+    av.anchors[i].add(m); av.decals.push(m); if(av.decals.length>60) av.decals.shift().removeFromParent(); return;
+  }
+  const c=av.md?.name===name&&av.md.col[i]; if(!c) return;
+  // one instanced mesh per bone, so lots of splats stay cheap to draw
+  if(!c.splats){c.splats=new THREE.InstancedMesh(globGeo,poopMat,64); c.splats.count=0; c.splats.frustumCulled=false; c.node.add(c.splats); c.used=0}
+  dummy.position.copy(lp).addScaledVector(ln,.003/c.s); dummy.quaternion.setFromUnitVectors(ZAXIS,ln); dummy.rotateZ(R(0,6)); dummy.scale.setScalar(r/c.s); dummy.updateMatrix();
+  c.splats.setMatrixAt(c.used++%64,dummy.matrix); c.splats.count=Math.min(c.used,64); c.splats.instanceMatrix.needsUpdate=true;
+  if(corn&&Math.random()<.2){
+    const k=new THREE.Mesh(kernelGeo,cornMat); k.position.copy(lp).addScaledVector(ln,.008/c.s); k.scale.setScalar(.007/c.s);
+    c.node.add(k); av.decals.push(k); if(av.decals.length>60) av.decals.shift().removeFromParent();
+  }
+}
+function bodyHit(id,av,t,r,corn){ fx('decal',id,t.name,t.i,t.point,t.n,r,corn) }
+function spread(id,av,t,count,wide,r0,r1,corn){ // several splats, each pressed back onto the surface
+  for(let j=0;j<count;j++){
+    const p=t.at.clone().add(V(R(-wide,wide),R(-wide,wide),R(-wide,wide)));
+    bodyHit(id,av,j&&hit(av,p,.055)||t,R(r0,r1),corn);
+  }
+}
+function hitPlayers(o){ // thrown poop
+  for(const [id,av] of everyone()){
+    if(id===myId||o.g.position.distanceToSquared(av.vols[1].a)>1.7) continue;
+    const t=hit(av,o.g.position,.045); if(!t) continue;
+    o.splatAt=now+.4; spread(id,av,t,12,.07,.02*o.size,.05*o.size,o.corn);
+    fx('snd','splat',t.at); o.v.multiplyScalar(.15); return true;
+  }
+  return false;
 }
 function smearBody(pt,reach,arm,r,corn){
   for(const [id,av] of everyone()){
-    const t=touch(av,pt,reach,id===myId?[2+2*arm,3+2*arm]:[]); // not the arm doing the smearing
+    const t=hit(av,pt,reach,id===myId?arm:-1); // not the arm doing the smearing
     if(t){bodyHit(id,av,t,r,corn); return true}
   }
   return false;
@@ -602,53 +695,77 @@ function bodyActions(dt){
 }
 
 /* ---------- spray ---------- */
-const HOLD=.3, SPRAY=160, sprayO=new THREE.Object3D();
-const sprayMesh=new THREE.InstancedMesh(ball(1),new THREE.MeshStandardMaterial({color:0x5c3a0e,roughness:.15}),SPRAY);
-sprayMesh.frustumCulled=false; sprayMesh.count=0; scene.add(sprayMesh);
+const HOLD=.3, SPRAY=500, sprayO=new THREE.Object3D();
+const SHADES=['#4a2a0a','#63400f','#7a5216','#361c05','#8c6a22'].map(c=>new THREE.Color(c));
+const wetM=new THREE.MeshStandardMaterial({roughness:.12});
+const lumpGeo=new THREE.IcosahedronGeometry(1,1);
+{const a=lumpGeo.attributes.position; for(let i=0;i<a.count;i++){const v=V().fromBufferAttribute(a,i), k=1+.35*Math.sin(v.x*7+v.y*5)*Math.cos(v.z*6); a.setXYZ(i,v.x*k,v.y*k*.8,v.z*k)} lumpGeo.computeVertexNormals()}
+const [goop,lumps]=[new THREE.SphereGeometry(1,7,5),lumpGeo].map(geo=>{
+  const m=new THREE.InstancedMesh(geo,wetM,SPRAY); for(let i=0;i<SPRAY;i++) m.setColorAt(i,SHADES[0]);
+  m.frustumCulled=false; m.count=0; scene.add(m); return m;
+});
 const spray=[];
-let spraying=false, sprayAt=0, spraySnd=0;
-function squirt(p,v,owner){ if(spray.length<SPRAY) spray.push({p:p.clone(),v:v.clone(),owner,t:0,r:R(.012,.028)}) }
+let spraying=false, sprayAt=0, spraySnd=0, paintCredit=0, bodyCredit=0;
+// kind 0 = liquid drop, 1 = lump, 2 = little splash off a surface
+function bit(kind,p,v,r,owner,c){ if(spray.length<SPRAY) spray.push({kind,p,v,r,owner,c,t:0,a:Math.random()*6}) }
+function squirt(p,v,seed,owner){ // the seed makes everyone see the same burst from one message
+  const q=lcg(seed), Q=(a,b)=>a+q()*(b-a);
+  for(let i=0;i<7;i++){
+    const lump=i===0, vv=v.clone().add(V(Q(-.6,.6),Q(-.55,.55),Q(-.5,.5)).multiplyScalar(lump?.5:1)).multiplyScalar(Q(.8,1.15));
+    bit(lump?1:0,p.clone().addScaledVector(vv,Q(0,.04)),vv,lump?Q(.022,.038):Q(.008,.022),owner,q()*5|0);
+  }
+}
+function splash(d,n){ for(let i=0;i<2;i++) bit(2,d.p.clone().addScaledVector(n,.012),n.clone().multiplyScalar(R(.4,1.3)).add(V(R(-.8,.8),R(-.2,.9),R(-.8,.8))),R(.004,.01),d.owner,d.c) }
 function emitSpray(){
   if(!spraying) return;
   if(now>sprayAt){
-    sprayAt=now+.06;
+    sprayAt=now+.04;
     const look=V(0,0,-1).applyQuaternion(headQ); // looking down = bending over = aims higher
-    for(let i=0;i<2;i++) fx('squirt',me.butt,V(R(-.5,.5),R(1,2.8)-look.y*2.5,R(2.6,4.4)).applyQuaternion(me.turn).add(vel),myId);
+    fx('squirt',me.butt,V(R(-.15,.15),R(1.4,2.5)-look.y*2.5,R(2.8,4.2)).applyQuaternion(me.turn).add(vel),1+Math.floor(Math.random()*2e9),myId);
   }
-  if(now>spraySnd){spraySnd=now+.28; fx('snd','fart',me.butt); fx('snd','squish',me.butt); buzz(hands[1],.35,90)}
+  if(now>spraySnd){spraySnd=now+.22; fx('snd','fart',me.butt); fx('snd','squish',me.butt); buzz(hands[1],.5,90)}
 }
 function updateSpray(dt){
+  const people=everyone();
+  paintCredit=Math.min(4,paintCredit+dt*45); bodyCredit=Math.min(8,bodyCredit+dt*80); // caps the cost of painting
   for(let i=spray.length-1;i>=0;i--){
-    const d=spray[i], mine=d.owner===myId; let gone=(d.t+=dt)>4;
+    const d=spray[i], mine=d.owner===myId; let gone=(d.t+=dt)>(d.kind===2?.35:4);
     d.v.y-=9.8*dt;
-    const steps=Math.ceil(d.v.length()*dt/.05)||1;
+    const steps=Math.ceil(d.v.length()*dt/.035)||1;
     for(let s=0;s<steps&&!gone;s++){
       d.p.addScaledVector(d.v,dt/steps);
-      for(const [id,av] of everyone()){ // people
-        if(id===d.owner||d.p.distanceTo(av.vols[1].a)>1) continue;
-        const t=touch(av,d.p,d.r,[]); if(!t) continue;
-        if(mine){bodyHit(id,av,t,R(.025,.055),false,.03); if(Math.random()<.15) fx('snd','drip',t.point)}
-        gone=true; break;
+      if(d.kind!==2) for(const [id,av] of people){
+        if(id===d.owner||d.p.distanceToSquared(av.vols[1].a)>1.7) continue;
+        const t=hit(av,d.p,d.r+.014); if(!t) continue;
+        if(mine&&bodyCredit>=1){bodyCredit--; bodyHit(id,av,t,d.r*R(1,1.7)+.01,false); if(Math.random()<.1) fx('snd','drip',t.at)}
+        splash(d,d.v.clone().negate().normalize()); gone=true; break;
       }
       if(gone) break;
       const c=contact(d.p,d.r); // walls and floor
       if(c){
-        if(mine){ // only the sprayer paints, then tells everyone else
-          fx('dab',c.b,c.point,c.n,R(.025,.06));
+        gone=true; if(d.kind===2) break;
+        if(Math.random()<.6) splash(d,c.n);
+        if(mine&&paintCredit>=1){ // only the sprayer paints, then tells everyone else
+          paintCredit--;
+          if(d.kind===1&&Math.random()<.4) fx('splat',c.point,c.n,d.r*1.4,d.v.clone(),c.b);
+          else fx('dab',c.b,c.point,c.n,R(.035,.075));
           if(Math.random()<.08) fx('run',c.point,c.n,c.b);
           if(Math.random()<.1) fx('snd','drip',c.point);
         }
-        gone=true;
       }
     }
     if(gone) spray.splice(i,1);
   }
-  spray.forEach((d,i)=>{
-    const speed=d.v.length();
-    sprayO.position.copy(d.p); sprayO.quaternion.setFromUnitVectors(UP,d.v.clone().normalize()); sprayO.scale.set(d.r,d.r*(1+speed*.5),d.r);
-    sprayO.updateMatrix(); sprayMesh.setMatrixAt(i,sprayO.matrix);
-  });
-  sprayMesh.count=spray.length; sprayMesh.instanceMatrix.needsUpdate=true;
+  let a=0, b=0;
+  for(const d of spray){
+    const m=d.kind===1?lumps:goop, k=d.kind===1?b++:a++;
+    sprayO.position.copy(d.p);
+    if(d.kind===1){sprayO.rotation.set(d.a+d.t*7,d.a*2+d.t*5,0); sprayO.scale.setScalar(d.r)}
+    else{sprayO.quaternion.setFromUnitVectors(UP,d.v.clone().normalize()); sprayO.scale.set(d.r,d.r*(1+d.v.length()*.4),d.r)}
+    sprayO.updateMatrix(); m.setMatrixAt(k,sprayO.matrix); m.setColorAt(k,SHADES[d.c]);
+  }
+  goop.count=a; lumps.count=b;
+  for(const m of [goop,lumps]){m.instanceMatrix.needsUpdate=true; m.instanceColor.needsUpdate=true}
 }
 
 /* ---------- cheese pull ---------- */
@@ -722,7 +839,7 @@ const FX={
   snd:(n,p)=>play(n,p),
   stroke:(b,n,from,to,w,load,id,moved,corn)=>stroke({b,n},from,to,w,load,poops[id].br||=bristles(),moved,corn),
   print:(b,point,n,dirt,fwd,side)=>handprint({b,point,n},dirt,fwd,side),
-  decal:(id,vi,lp,ln,r,corn)=>{const av=avatarOf(id); if(av) decal(av,vi,lp,ln,r,corn)}
+  decal:(id,name,i,lp,ln,r,corn)=>{const av=avatarOf(id); if(av) decal(av,name,i,lp,ln,r,corn)}
 };
 function fx(name,...args){FX[name](...args); send({t:'fx',n:name,a:args.map(pack)})}
 function leave(id){const r=others.get(id); if(r){r.av.g.removeFromParent(); others.delete(id)}}
@@ -778,7 +895,7 @@ function connect(code){ // no code means host a new room
 function sync(dt){
   if(conns.length&&now-sentAt>.05){
     sentAt=now;
-    send({t:'s',m:myModel,c:myColor,G:isHost?G:0,h:[arr(headW),quat(headQ)],k:hands.map(h=>[arr(h.mesh.position),quat(h.mesh.quaternion),h.f.map(n=>+n.toFixed(2)),h.dirt]),
+    send({t:'s',m:myModel,c:myColor,n:myName,G:isHost?G:0,h:[arr(headW),quat(headQ)],k:hands.map(h=>[arr(h.mesh.position),quat(h.mesh.quaternion),h.f.map(n=>+n.toFixed(2)),h.dirt]),
       p:poops.filter(o=>o.g.visible&&o.owner===myId).map(o=>[o.id,arr(o.g.position),quat(o.g.quaternion),o.size,o.bites,o.corn,o.a,o.b,+o.st.toFixed(3)])});
   }
   const k=Math.min(1,dt*15);
@@ -879,9 +996,11 @@ function readXR(frame){
 const keys={}; let mouse=false, rmouse=false, slapUntil=0, pullT=0;
 const canvas=renderer.domElement;
 addEventListener('keydown',e=>{
+  if(e.target?.tagName==='INPUT') return;
   keys[e.code]=true;
   if(!document.pointerLockElement||e.repeat) return;
   if(e.code==='KeyP') poopNow();
+  if(e.code==='KeyM') setMirror(!mirrorOn);
   if(e.code==='KeyB'){slapUntil=now+.15; fx('fart',myId)}
 });
 addEventListener('keyup',e=>keys[e.code]=false);
@@ -941,6 +1060,13 @@ capuchin:['Bone008_032','Bone005_017','Bone006_018','Bone021_019','Bone002_02','
 bigscary:['head_1','upper_armL_4','forearmL_3','handL_32','upper_armR_7','forearmR_6','handR_21'],
 gilla:['Bone33_22','Bone38_18','Bone36_19','Bone35_20','Bone43_14','Bone41_15','Bone40_16']};
 let myModel='gorilla', myColor=0;
+const stored=k=>{try{return localStorage.getItem(k)}catch{return null}}, store=(k,v)=>{try{localStorage.setItem(k,v)}catch{}};
+const cleanName=n=>String(n??'').replace(/[\x00-\x1f]/g,'').trim().slice(0,12);
+let myName=cleanName(stored('poopName'))||'Player'+(100+Math.random()*900|0);
+const nameBox=document.getElementById('name'); nameBox.value=myName;
+function setName(n){ if(!cleanName(n)) return; myName=cleanName(n); store('poopName',myName) }
+nameBox.oninput=()=>setName(nameBox.value);
+nameBox.onchange=()=>nameBox.value=myName;
 const wp=o=>o.getWorldPosition(V()), wq=o=>o.getWorldQuaternion(new THREE.Quaternion());
 const setQ=(o,q)=>{o.quaternion.copy(wq(o.parent).invert().multiply(q)); o.updateWorldMatrix(false,true)};
 const aim=(o,from,to)=>{const p=wp(o); setQ(o,new THREE.Quaternion().setFromUnitVectors(from.sub(p).normalize(),to.clone().sub(p).normalize()).multiply(wq(o)))};
@@ -1036,10 +1162,11 @@ function wear(av,name){
     const H0=wq(head), off=wp(head), hs=head.scale.clone();
     const arms=[b.slice(0,3),b.slice(3)].map(([u,f,h],i)=>({u,f,h,qu:u.quaternion.clone(),qf:f.quaternion.clone(),tip:f.worldToLocal(wp(h)),rel:wq(f).invert().multiply(wq(h)),...handSetup(m,name,i,f,h)}));
     skels.clear(); m.traverse(o=>{if(o.isSkinnedMesh) skels.add(o.skeleton)}); // includes any finger bones just added
-    const l1=wp(b[0]).distanceTo(wp(b[1])), l2=wp(b[1]).distanceTo(wp(b[2]));
+    const col=colliders(m,arms.map(a=>[a.u,a.h]));
     if(av.local) head.scale.setScalar(.001); // only the mirror shows your own head
+    const l1=wp(b[0]).distanceTo(wp(b[1])), l2=wp(b[1]).distanceTo(wp(b[2]));
     av.md?.m.removeFromParent(); av.g.add(m); av.key=''; for(const o of av.body) o.visible=false;
-    av.md={name,m,mats,skels,head,hs,l1,l2,
+    av.md={name,m,mats,skels,head,hs,l1,l2,col,
       sh:i=>wp(arms[i].u),
       place(p,q,turn){
         m.quaternion.copy(turn).multiply(FLIP);
@@ -1064,26 +1191,73 @@ mirror.renderOrder=1;
 const reflect=mirror.onBeforeRender;
 mirror.onBeforeRender=(...a)=>{const d=me.md, set=on=>{if(!d) return; on?d.head.scale.copy(d.hs):d.head.scale.setScalar(.001); d.head.updateWorldMatrix(false,true); d.skels.forEach(k=>k.update())}; set(true); reflect.apply(mirror,a); set(false)};
 const PAL=[null,'#ff7a1a','#e5342b','#ffd21f','#3fbf3f','#29c5d6','#2e5bff','#8e3fd1','#ff6fb5','#f4f4f4','#222222'];
-function chunks(av,on){
-  av.chunks?.forEach(k=>k.removeFromParent()); av.chunks=[]; if(!on) return;
-  av.anchors.forEach((a,i)=>{for(let j=0;j<(i<2?14:5);j++){
-    const k=new THREE.Mesh(kernelGeo,cornMat), t=j*2.4, r=i<2?.125:.055;
-    k.position.set(Math.cos(t)*r,(Math.random()-.5)*(i?.2:.14),Math.sin(t)*r); k.scale.setScalar(.018); k.rotation.set(j,t,j);
-    if(av.local&&!i) k.layers.set(3); a.add(k); av.chunks.push(k);
-  }});
+// which materials are fur. A function means the picture also shows skin: it returns how "fur" each pixel is
+const ramp=(a,b,x)=>{const k=Math.max(0,Math.min(1,(x-a)/(b-a))); return k*k*(3-2*k)};
+const FUR={
+  gorilla:{lightfur:1,darkfur:1},
+  capuchin:{Body:1,stomach:1,Face:(u,v)=>ramp(.88,1.12,Math.hypot((u-.49)/.28,(v-.4)/.37))},
+  bigscary:{FUR_Color:1,Face:(u,v)=>ramp(.9,1.1,Math.min(Math.hypot((u-.49)/.2,(v-.36)/.23),Math.hypot((u-.5)/.26,(v-.68)/.17)))},
+  gilla:{material_1:(u,v,r,g,b)=>ramp(.05,.2,(g-Math.max(r,b))/(g+1))} // just the green parts
+};
+const GILLA_WHITE='#ececec';
+function furPixels(d,w,h,mask,rgb){ // repaint the fur, keeping its light and dark strands
+  const n=w*h, amt=new Float32Array(n), lum=new Float32Array(n); let sum=0, total=0;
+  for(let i=0;i<n;i++){
+    const r=d[4*i], g=d[4*i+1], b=d[4*i+2];
+    lum[i]=.3*r+.59*g+.11*b; amt[i]=mask===1?1:mask((i%w+.5)/w,((i/w|0)+.5)/h,r,g,b);
+    sum+=lum[i]*amt[i]; total+=amt[i];
+  }
+  const mean=sum/(total||1)||1;
+  for(let i=0;i<n;i++) if(amt[i]>0){
+    const k=.92*(1+(lum[i]/mean-1)*.8);
+    for(let c=0;c<3;c++) d[4*i+c]+=(Math.min(255,rgb[c]*k)-d[4*i+c])*amt[i];
+  }
+}
+const tinted=new Map();
+function recolor(key,src,mask,color){
+  key+='|'+color; let t=tinted.get(key); if(t) return t;
+  const img=src.image, c=document.createElement('canvas'); c.width=img.width; c.height=img.height;
+  const g=c.getContext('2d'); g.drawImage(img,0,0);
+  const px=g.getImageData(0,0,c.width,c.height);
+  furPixels(px.data,c.width,c.height,mask,[1,3,5].map(i=>parseInt(color.slice(i,i+2),16))); g.putImageData(px,0,0);
+  t=src.clone(); t.source=new THREE.Source(c); t.needsUpdate=true; tinted.set(key,t); return t;
+}
+function chunks(av,on){ // corn stuck all over an infected player
+  av.chunks?.forEach(k=>k.removeFromParent()); av.chunks=[]; if(!on||!av.md?.col) return;
+  for(let j=0;j<40;j++){
+    const t=surface(av), c=av.md.col[t.i], k=new THREE.Mesh(kernelGeo,cornMat);
+    k.position.copy(t.point); k.scale.setScalar(.016/c.s); k.rotation.set(j,j*2,j*3); c.node.add(k); av.chunks.push(k);
+  }
+}
+function nameTag(av,name){
+  if(!av.tag){
+    const c=document.createElement('canvas'); c.width=384; c.height=80;
+    const map=new THREE.CanvasTexture(c); map.colorSpace=THREE.SRGBColorSpace;
+    av.tag=new THREE.Sprite(new THREE.SpriteMaterial({map,toneMapped:false,fog:false}));
+    av.tag.scale.set(.36,.075,1); if(av.local) av.tag.layers.set(3); // yours shows in the mirror
+    av.g.add(av.tag);
+  }
+  if(av.tagText!==name){
+    av.tagText=name; const map=av.tag.material.map, g=map.image.getContext('2d');
+    g.clearRect(0,0,384,80); g.fillStyle='rgba(0,0,0,.6)'; g.fillRect(0,0,384,80);
+    g.fillStyle='#fff'; g.font='700 48px Fredoka,sans-serif'; g.textAlign='center'; g.textBaseline='middle'; g.fillText(name,192,43,368);
+    map.needsUpdate=true;
+  }
+  av.tag.position.copy(av.vols[0].a); av.tag.position.y+=.27;
 }
 function looks(){
   for(const [id,av] of everyone()){
     const r=others.get(id), name=r?r.s.m:myModel, c=r?r.s.c:myColor, sick=G.m===1&&G.it.includes(id);
+    nameTag(av,r?cleanName(r.s.n)||'Player':myName);
     if(av.want!==name) wear(av,name);
     const key=c+'|'+sick+'|'+av.md?.name;
     if(av.key===key) continue;
     av.key=key; chunks(av,sick);
+    const model=av.md?.name, color=PAL[c]||(model==='gilla'?GILLA_WHITE:null);
     for(const t of av.md?.mats||[]){
-      const o=t.userData, fur=/fur|body|stomach|material_1/i.test(t.name);
-      t.map=sick||(PAL[c]&&fur&&t.name!=='material_1')?null:o.map;
-      t.color.set(sick?'#5a3210':PAL[c]&&fur?PAL[c]:o.color);
-      if(!sick&&PAL[c]&&/light|stomach/i.test(t.name)) t.color.lerp(new THREE.Color(1,1,1),.35);
+      const o=t.userData, mask=FUR[model]?.[t.name];
+      t.map=sick?null:mask&&color&&o.map?recolor(model+'|'+t.name,o.map,mask,color):o.map;
+      t.color.set(sick?'#5a3210':o.color);
       t.roughness=sick?.1:o.rough; t.needsUpdate=true;
     }
   }
@@ -1096,10 +1270,7 @@ const setMode=v=>Object.assign(G,{m:v,it:[],hot:'',t:4});
 const tags=(from,av)=>(from===myId?hands:others.get(from).hands).some(h=>touch(av,h.mesh.position,.1,[]));
 function boom(id){
   const av=avatarOf(id);
-  for(let j=0;j<40;j++){
-    const i=j%6, v=av.vols[i], n=V(R(-1,1),R(-1,1),R(-1,1)).normalize();
-    bodyHit(id,av,{i,n,point:v.a.clone().lerp(v.b,Math.random()).addScaledVector(n,v.r)},R(.03,.07),true);
-  }
+  for(let j=0;j<60;j++) bodyHit(id,av,surface(av),R(.03,.07),true);
   fx('snd','splat',av.vols[0].a); fx('snd','fart',av.vols[0].a);
 }
 const hc=document.createElement('canvas'); hc.width=640; hc.height=64;
@@ -1122,7 +1293,7 @@ function game(dt){
   }
   const holder=G.m===2&&avatarOf(G.hot), s=Math.max(0,Math.ceil(G.t));
   hotLog.visible=!!holder;
-  if(holder){hotLog.position.copy(holder.vols[0].a); hotLog.position.y+=.3; hotLog.rotation.y=now*3; hotLog.material.emissive.setRGB(Math.max(0,Math.sin(now*(30-G.t)))*.7,0,0)}
+  if(holder){hotLog.position.copy(holder.vols[0].a); hotLog.position.y+=.47; hotLog.rotation.y=now*3; hotLog.material.emissive.setRGB(Math.max(0,Math.sin(now*(30-G.t)))*.7,0,0)}
   const text=!G.m?'':G.m===1?(!G.it.length?'Poop tag starts in '+s:ids.length>1&&G.it.length===ids.length?'Everyone is infected!':G.it.includes(myId)?'You’re infected. Tag them!':'Run! Clean players: '+(ids.length-G.it.length))
     :(!G.hot?'Next logtato in '+s:(G.hot===myId?'YOU have the hot logtato! ':'Hot logtato: ')+s);
   hud.visible=!!text;
@@ -1146,24 +1317,32 @@ function panel(x,y,z,ry,W,H,frame,title){
       for(const b of p.btns){
         g.fillStyle=b.col; g.fillRect(b.x,b.y,b.w,b.h);
         if(b.on()){g.strokeStyle='#fff'; g.lineWidth=8; g.strokeRect(b.x+4,b.y+4,b.w-8,b.h-8)}
-        g.fillStyle='#fff'; g.fillText(b.label,b.x+b.w/2,b.y+b.h/2,b.w-8);
+        g.fillStyle='#fff'; g.fillText(typeof b.label==='function'?b.label():b.label,b.x+b.w/2,b.y+b.h/2,b.w-8);
       }
       map.needsUpdate=true;
     },
     press(px,py){const b=p.btns.find(b=>px>=b.x&&px<b.x+b.w&&py>=b.y&&py<b.y+b.h); if(!b) return; play('drip',m.position); b.fn(); panels.forEach(q=>q.draw())}};
   panels.push(p); return p;
 }
-let typed='';
-const pc=panel(-1.8,.62,-1.2,.98,900,750,leather,()=>[document.getElementById('net').textContent,'Join code: '+typed.padEnd(4,'_')]);
-[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'].forEach((k,i)=>pc.add(k,6+i%9*99,110+(i/9|0)*80,94,75,()=>typed=(typed+k).slice(0,4)));
-pc.add('Delete',6,435,292,85,()=>typed=typed.slice(0,-1),'#8a3b2f');
-pc.add('Join',304,435,292,85,()=>{if(typed.length===4){initAudio(); connect(typed)}});
-pc.add('Host room',602,435,292,85,()=>{initAudio(); connect()});
-PAL.forEach((c,i)=>pc.add(i?'':'Skin',6+i*81,535,76,85,()=>myColor=i,c||'#666',()=>myColor===i));
-['Sandbox','Poop tag','Hot logtato'].forEach((n,v)=>pc.add(n,6+v*298,640,292,95,()=>isHost?setMode(v):send({t:'mode',v}),'#6b3a12',()=>G.m===v));
+let typed='', naming=null; // naming is the new name while you type it
+const pc=panel(-1.8,.62,-1.2,.98,900,750,leather,()=>[document.getElementById('net').textContent,naming===null?'Join code: '+typed.padEnd(4,'_'):'New name: '+naming+'_']);
+const type=k=>{ if(naming!==null) naming=(naming+k).slice(0,12); else if(k!==' ') typed=(typed+k).slice(0,4) };
+['1234567890','QWERTYUIOP','ASDFGHJKL','ZXCVBNM'].forEach((row,j)=>[...row].forEach((k,i)=>pc.add(k,6+i*89+[0,0,44,133][j],104+j*76,84,70,()=>type(k))));
+pc.add('Space',6,410,590,72,()=>type(' '));
+pc.add('Delete',602,410,292,72,()=>{ if(naming!==null) naming=naming.slice(0,-1); else typed=typed.slice(0,-1) },'#8a3b2f');
+pc.add('Join',6,490,292,85,()=>{if(typed.length===4){initAudio(); connect(typed)}});
+pc.add('Host room',304,490,292,85,()=>{initAudio(); connect()});
+pc.add(()=>naming===null?'Change name':'Save name',602,490,292,85,()=>{ if(naming===null) naming=''; else{setName(naming); nameBox.value=myName; naming=null} },'#2d5a8a');
+PAL.forEach((c,i)=>pc.add(i?'':'Skin',6+i*81,583,76,78,()=>myColor=i,c||'#666',()=>myColor===i));
+['Sandbox','Poop tag','Hot logtato'].forEach((n,v)=>pc.add(n,6+v*223,669,219,76,()=>isHost?setMode(v):send({t:'mode',v}),'#6b3a12',()=>G.m===v));
+let mirrorOn=stored('poopMirror')!=='off';
+const mirrorBtn=document.getElementById('mirror'), mirrorLabel=()=>'Mirror: '+(mirrorOn?'on':'off');
+function setMirror(on){ mirrorOn=on; mirror.visible=rim.visible=on; mirrorBtn.textContent=mirrorLabel(); store('poopMirror',on?'on':'off'); panels.forEach(p=>p.draw()) }
+pc.add(mirrorLabel,675,669,219,76,()=>setMirror(!mirrorOn),'#555');
+mirrorBtn.onclick=()=>setMirror(!mirrorOn);
 const closet=panel(2.1,.6,-.1,-Math.PI/2,520,640,mat(WOOD),()=>[window.GLB?'Wardrobe':'models.js is missing']);
 [['gorilla','Gorilla Tag'],['capuchin','Capuchin'],['bigscary','Big Scary'],['gilla','Gilla']].forEach(([k,n],i)=>closet.add(n,20,90+i*135,480,120,()=>myModel=k,'#6b3a12',()=>myModel===k));
-panels.forEach(p=>p.draw()); document.fonts.ready.then(()=>panels.forEach(p=>p.draw()));
+setMirror(mirrorOn); document.fonts.ready.then(()=>panels.forEach(p=>p.draw()));
 let drawnMode=0;
 function touchPanels(){
   if(drawnMode!==G.m){drawnMode=G.m; pc.draw()}
