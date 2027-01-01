@@ -391,8 +391,8 @@ function makeAvatar(color,local){
 }
 const me=makeAvatar(0x2f5d8a,true);
 const mirror=new Reflector(new THREE.PlaneGeometry(1.6,1.2),{textureWidth:640,textureHeight:480,color:0xb8b8b8});
-mirror.position.set(2,.75,-1.5); mirror.rotation.y=-.6; mirror.camera.layers.enable(3); scene.add(mirror);
-const rim=part(new THREE.BoxGeometry(1.72,1.32,.05),leather); rim.position.set(2.02,.75,-1.53); rim.rotation.y=-.6;
+mirror.position.set(2,.75,-1.5); mirror.rotation.y=-.93; mirror.camera.layers.enable(3); scene.add(mirror);
+const rim=part(new THREE.BoxGeometry(1.72,1.32,.05),leather); rim.position.set(2.024,.75,-1.518); rim.rotation.y=-.93;
 
 /* ---------- hands and poop ---------- */
 const hands=[-1,1].map(side=>({...handModel(side),side,curl:0,dirt:0,pos:V(),last:V(),vel:V(),hist:[],touch:false,hit:false,grip:false,held:null,pad:null,smear:null}));
@@ -878,7 +878,7 @@ renderer.xr.addEventListener('sessionend',()=>{camera.position.set(0,1,0); camer
 const SKIN={gorilla:['head_02_1','upper_arm_L_04_18','forearm_L_05_17','hand_L_06_16','upper_arm_R_019_36','forearm_R_021_35','hand_R_020_34'],
 capuchin:['Bone008_032','Bone005_017','Bone006_018','Bone021_019','Bone002_02','Bone003_03','Bone009_04'],
 bigscary:['head_1','upper_armL_4','forearmL_3','handL_32','upper_armR_7','forearmR_6','handR_21'],
-gilla:['Bone6_23','Bone38_18','Bone36_19','Bone35_20','Bone43_14','Bone41_15','Bone40_16']};
+gilla:['Bone33_22','Bone38_18','Bone36_19','Bone35_20','Bone43_14','Bone41_15','Bone40_16']};
 let myModel='gorilla', myColor=0;
 const wp=o=>o.getWorldPosition(V()), wq=o=>o.getWorldQuaternion(new THREE.Quaternion());
 const setQ=(o,q)=>{o.quaternion.copy(wq(o.parent).invert().multiply(q)); o.updateWorldMatrix(false,true)};
@@ -888,9 +888,9 @@ function wear(av,name){
   av.want=name; const data=window.GLB?.[name]; if(!data) return;
   new GLTFLoader().parse(Uint8Array.from(atob(data),c=>c.charCodeAt(0)).buffer,'',g=>{
     if(av.want!==name) return;
-    const m=g.scene, mats=new Set();
+    const m=g.scene, mats=new Set(), skels=new Set();
     m.getObjectByName('gt_rig_ico_42')?.removeFromParent();
-    m.traverse(o=>{if(o.isMesh){o.castShadow=true; o.frustumCulled=false; mats.add(o.material)}});
+    m.traverse(o=>{if(o.isMesh){o.castShadow=true; o.frustumCulled=false; mats.add(o.material); if(o.isSkinnedMesh) skels.add(o.skeleton)}});
     for(const t of mats) t.userData={map:t.map,color:t.color.clone(),rough:t.roughness};
     const [head,...b]=SKIN[name].map(k=>m.getObjectByName(k));
     m.updateMatrixWorld(true);
@@ -900,7 +900,7 @@ function wear(av,name){
     const l1=wp(b[0]).distanceTo(wp(b[1])), l2=wp(b[1]).distanceTo(wp(b[2]));
     if(av.local) head.scale.setScalar(.001); // only the mirror shows your own head
     av.md?.m.removeFromParent(); av.g.add(m); av.key=''; for(const o of av.body) o.visible=false;
-    av.md={name,m,mats,head,hs,l1,l2,
+    av.md={name,m,mats,skels,head,hs,l1,l2,
       sh:i=>wp(arms[i].u),
       place(p,q,turn){
         m.quaternion.copy(turn).multiply(FLIP);
@@ -912,11 +912,11 @@ function wear(av,name){
         const a=arms[i]; aim(a.u,wp(a.f),el); aim(a.f,a.f.localToWorld(a.tip.clone()),wrist);
         a.h.parent.updateWorldMatrix(true,false); a.h.position.copy(a.h.parent.worldToLocal(wrist.clone())); setQ(a.h,wq(a.f).multiply(a.rel));
       }};
-  },e=>console.error(name,e));
+  },e=>{console.error(name,e); say('Could not load the '+name+' model.')});
 }
 mirror.renderOrder=1;
 const reflect=mirror.onBeforeRender;
-mirror.onBeforeRender=(...a)=>{const d=me.md, set=on=>{if(!d) return; on?d.head.scale.copy(d.hs):d.head.scale.setScalar(.001); d.head.updateWorldMatrix(false,true)}; set(true); reflect.apply(mirror,a); set(false)};
+mirror.onBeforeRender=(...a)=>{const d=me.md, set=on=>{if(!d) return; on?d.head.scale.copy(d.hs):d.head.scale.setScalar(.001); d.head.updateWorldMatrix(false,true); d.skels.forEach(k=>k.update())}; set(true); reflect.apply(mirror,a); set(false)};
 const PAL=[null,'#ff7a1a','#e5342b','#ffd21f','#3fbf3f','#29c5d6','#2e5bff','#8e3fd1','#ff6fb5','#f4f4f4','#222222'];
 function chunks(av,on){
   av.chunks?.forEach(k=>k.removeFromParent()); av.chunks=[]; if(!on) return;
@@ -1015,7 +1015,7 @@ pc.add('Join',304,435,292,85,()=>{if(typed.length===4){initAudio(); connect(type
 pc.add('Host room',602,435,292,85,()=>{initAudio(); connect()});
 PAL.forEach((c,i)=>pc.add(i?'':'Skin',6+i*81,535,76,85,()=>myColor=i,c||'#666',()=>myColor===i));
 ['Sandbox','Poop tag','Hot logtato'].forEach((n,v)=>pc.add(n,6+v*298,640,292,95,()=>isHost?setMode(v):send({t:'mode',v}),'#6b3a12',()=>G.m===v));
-const closet=panel(2.1,.6,-.1,-Math.PI/2,520,640,mat(WOOD),()=>['Wardrobe']);
+const closet=panel(2.1,.6,-.1,-Math.PI/2,520,640,mat(WOOD),()=>[window.GLB?'Wardrobe':'models.js is missing']);
 [['gorilla','Gorilla Tag'],['capuchin','Capuchin'],['bigscary','Big Scary'],['gilla','Gilla']].forEach(([k,n],i)=>closet.add(n,20,90+i*135,480,120,()=>myModel=k,'#6b3a12',()=>myModel===k));
 panels.forEach(p=>p.draw()); document.fonts.ready.then(()=>panels.forEach(p=>p.draw()));
 let drawnMode=0;
@@ -1037,6 +1037,8 @@ function click(){
   if(!hit||hit.distance>3) return false;
   const p=panels.find(p=>p.m===hit.object); p.press(hit.uv.x*p.W,(1-hit.uv.y)*p.H); return true;
 }
+
+if(!window.GLB) ui.insertAdjacentHTML('beforeend','<p style="color:#a00000">models.js didn’t load, so models can’t change. Put it in the same folder as index.html.</p>');
 
 let last=0;
 renderer.setAnimationLoop((ms,frame)=>{
