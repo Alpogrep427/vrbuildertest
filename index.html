@@ -19,7 +19,7 @@ input{font:700 16px Fredoka,system-ui;width:4.5em;text-transform:uppercase;borde
 <div id="ui">
 <h1>Poop Sandbox</h1>
 <p>In VR, push off the world with your hands to move. Grip to grab, let go to throw, press it on things to smear, and bring it to your mouth three times to eat it.</p>
-<p>On a computer, click the world, then use WASD and Space. Hold the mouse to grab, release to throw, press E to eat. P poops, B slaps your belly, right mouse rubs it on yourself. In VR, A or X poops. Grab it with both hands and pull to stretch it apart (PC: hold R while carrying it). A mirror stands to your right.</p>
+<p>On a computer, click the world, then use WASD and Space. Hold the mouse to grab, release to throw, press E to eat. P poops, hold F to spray, B slaps your belly, right mouse rubs it on yourself. In VR, X or a tap of A poops, and holding A sprays diarrhea behind you (bend over and look down to aim higher). Grip curls your pinky, trigger your pointer finger, and A, B, X or Y your thumb. Grab it with both hands and pull to stretch it apart (PC: hold R while carrying it). A mirror stands to your right.</p>
 <p>The computer (left) joins codes, changes your color and starts Poop Tag or Hot Logtato. The wardrobe (right) changes your model. Touch them in VR, or aim and click.</p>
 <p style="font-size:11px">Models (CC BY 4.0, Sketchfab): Cooldude16, SlurpyVR, zanman730, Buddeh.</p>
 <button id="vr" disabled>Enter VR</button>
@@ -371,10 +371,10 @@ function makeAvatar(color,local){
       anchors[1].position.copy(torso.position); anchors[1].quaternion.copy(torso.quaternion); av.md?.place(head,quat,turn);
       limbs.forEach((l,i)=>{
         const md=av.md, h=hands[i], sh=md?md.sh(i):at(l.s*.18,-.18,.1), wrist=V(0,0,.045).applyQuaternion(h.mesh.quaternion).add(h.mesh.position);
-        const el=ik(sh,wrist,md?md.l1:.28,md?md.l2:.27,V(l.s,-.5,.6).applyQuaternion(turn)); if(md){md.pose(i,el,wrist); h.mesh.visible=false}
+        const el=ik(sh,wrist,md?md.l1:.28,md?md.l2:.27,V(l.s,-.5,.6).applyQuaternion(turn)); if(md){md.pose(i,el,wrist,h.mesh.quaternion,h.f); h.mesh.visible=false}
         l.sh.position.copy(sh); l.el.position.copy(el); bone(l.up,sh,el); bone(l.low,el,wrist);
         [[l.up,sh,el],[l.low,el,wrist]].forEach(([mesh,a,b],k)=>{const n=2+2*i+k; vols[n].a.copy(a); vols[n].b.copy(b); anchors[n].position.copy(mesh.position); anchors[n].quaternion.copy(mesh.quaternion)});
-        h.joints.forEach((j,k)=>j.rotation.y=l.s*h.curl*(k>7?.7:1.35));
+        h.joints.forEach((j,k)=>j.rotation.y=l.s*h.f[k<2?0:k<8?1:2]*(k>7?.7:1.35));
         h.skin.color.setRGB(1-.55*h.dirt,1-.7*h.dirt,1-.82*h.dirt);
         const hip=at(l.s*.09,0,0,hips), want=at(l.s*.2,0,.08,hips), floor=cast(V(want.x,hips.y+.15,want.z),0,V(0,-.7,0));
         want.y=floor?floor.point.y+.035:hips.y-.25;
@@ -395,7 +395,7 @@ mirror.position.set(2,.75,-1.5); mirror.rotation.y=-.93; mirror.camera.layers.en
 const rim=part(new THREE.BoxGeometry(1.72,1.32,.05),leather); rim.position.set(2.024,.75,-1.518); rim.rotation.y=-.93;
 
 /* ---------- hands and poop ---------- */
-const hands=[-1,1].map(side=>({...handModel(side),side,curl:0,dirt:0,pos:V(),last:V(),vel:V(),hist:[],touch:false,hit:false,grip:false,held:null,pad:null,smear:null}));
+const hands=[-1,1].map(side=>({...handModel(side),side,f:[0,0,0],dirt:0,pos:V(),last:V(),vel:V(),hist:[],touch:false,hit:false,grip:false,held:null,pad:null,smear:null}));
 const headW=V(0,1,0), headQ=new THREE.Quaternion();
 const buzz=(h,s,ms)=>h.pad?.hapticActuators?.[0]?.pulse?.(s,ms);
 
@@ -601,6 +601,56 @@ function bodyActions(dt){
   });
 }
 
+/* ---------- spray ---------- */
+const HOLD=.3, SPRAY=160, sprayO=new THREE.Object3D();
+const sprayMesh=new THREE.InstancedMesh(ball(1),new THREE.MeshStandardMaterial({color:0x5c3a0e,roughness:.15}),SPRAY);
+sprayMesh.frustumCulled=false; sprayMesh.count=0; scene.add(sprayMesh);
+const spray=[];
+let spraying=false, sprayAt=0, spraySnd=0;
+function squirt(p,v,owner){ if(spray.length<SPRAY) spray.push({p:p.clone(),v:v.clone(),owner,t:0,r:R(.012,.028)}) }
+function emitSpray(){
+  if(!spraying) return;
+  if(now>sprayAt){
+    sprayAt=now+.06;
+    const look=V(0,0,-1).applyQuaternion(headQ); // looking down = bending over = aims higher
+    for(let i=0;i<2;i++) fx('squirt',me.butt,V(R(-.5,.5),R(1,2.8)-look.y*2.5,R(2.6,4.4)).applyQuaternion(me.turn).add(vel),myId);
+  }
+  if(now>spraySnd){spraySnd=now+.28; fx('snd','fart',me.butt); fx('snd','squish',me.butt); buzz(hands[1],.35,90)}
+}
+function updateSpray(dt){
+  for(let i=spray.length-1;i>=0;i--){
+    const d=spray[i], mine=d.owner===myId; let gone=(d.t+=dt)>4;
+    d.v.y-=9.8*dt;
+    const steps=Math.ceil(d.v.length()*dt/.05)||1;
+    for(let s=0;s<steps&&!gone;s++){
+      d.p.addScaledVector(d.v,dt/steps);
+      for(const [id,av] of everyone()){ // people
+        if(id===d.owner||d.p.distanceTo(av.vols[1].a)>1) continue;
+        const t=touch(av,d.p,d.r,[]); if(!t) continue;
+        if(mine){bodyHit(id,av,t,R(.025,.055),false,.03); if(Math.random()<.15) fx('snd','drip',t.point)}
+        gone=true; break;
+      }
+      if(gone) break;
+      const c=contact(d.p,d.r); // walls and floor
+      if(c){
+        if(mine){ // only the sprayer paints, then tells everyone else
+          fx('dab',c.b,c.point,c.n,R(.025,.06));
+          if(Math.random()<.08) fx('run',c.point,c.n,c.b);
+          if(Math.random()<.1) fx('snd','drip',c.point);
+        }
+        gone=true;
+      }
+    }
+    if(gone) spray.splice(i,1);
+  }
+  spray.forEach((d,i)=>{
+    const speed=d.v.length();
+    sprayO.position.copy(d.p); sprayO.quaternion.setFromUnitVectors(UP,d.v.clone().normalize()); sprayO.scale.set(d.r,d.r*(1+speed*.5),d.r);
+    sprayO.updateMatrix(); sprayMesh.setMatrixAt(i,sprayO.matrix);
+  });
+  sprayMesh.count=spray.length; sprayMesh.instanceMatrix.needsUpdate=true;
+}
+
 /* ---------- cheese pull ---------- */
 const strings=new THREE.InstancedMesh(new THREE.CylinderGeometry(1,1,1,6,1,true),poopMat,900), knot=new THREE.Object3D();
 strings.frustumCulled=false; strings.castShadow=true; scene.add(strings);
@@ -668,7 +718,7 @@ const arr=v=>[v.x,v.y,v.z].map(n=>+n.toFixed(3)), quat=q=>q.toArray().map(n=>+n.
 const pack=a=>a?.isVector3?['v',...arr(a)]:a?.iq?['b',a.id]:a;
 const unpack=a=>!Array.isArray(a)?a:a[0]==='v'?V(a[1],a[2],a[3]):boxes[a[1]];
 const FX={
-  dab, splat, run, fart,
+  dab, splat, run, fart, squirt,
   snd:(n,p)=>play(n,p),
   stroke:(b,n,from,to,w,load,id,moved,corn)=>stroke({b,n},from,to,w,load,poops[id].br||=bristles(),moved,corn),
   print:(b,point,n,dirt,fwd,side)=>handprint({b,point,n},dirt,fwd,side),
@@ -680,7 +730,7 @@ function receive(id,m){
   if(m.t==='s'){
     let r=others.get(id);
     if(!r){
-      r={av:makeAvatar(0x8a3b2f,false),hands:[-1,1].map(s=>({...handModel(s),curl:0,dirt:0})),head:V(...m.h[0]),q:new THREE.Quaternion()};
+      r={av:makeAvatar(0x8a3b2f,false),hands:[-1,1].map(s=>({...handModel(s),f:[0,0,0],dirt:0})),head:V(...m.h[0]),q:new THREE.Quaternion()};
       r.hands.forEach(h=>r.av.g.add(h.mesh)); others.set(id,r);
     }
     r.s=m; if(m.G) Object.assign(G,m.G);
@@ -728,13 +778,13 @@ function connect(code){ // no code means host a new room
 function sync(dt){
   if(conns.length&&now-sentAt>.05){
     sentAt=now;
-    send({t:'s',m:myModel,c:myColor,G:isHost?G:0,h:[arr(headW),quat(headQ)],k:hands.map(h=>[arr(h.mesh.position),quat(h.mesh.quaternion),h.curl,h.dirt]),
+    send({t:'s',m:myModel,c:myColor,G:isHost?G:0,h:[arr(headW),quat(headQ)],k:hands.map(h=>[arr(h.mesh.position),quat(h.mesh.quaternion),h.f.map(n=>+n.toFixed(2)),h.dirt]),
       p:poops.filter(o=>o.g.visible&&o.owner===myId).map(o=>[o.id,arr(o.g.position),quat(o.g.quaternion),o.size,o.bites,o.corn,o.a,o.b,+o.st.toFixed(3)])});
   }
   const k=Math.min(1,dt*15);
   for(const r of others.values()){
     r.head.lerp(V(...r.s.h[0]),k); r.q.slerp(new THREE.Quaternion(...r.s.h[1]),k);
-    r.hands.forEach((h,i)=>{const [p,q,c,d]=r.s.k[i]; h.mesh.position.lerp(V(...p),k); h.mesh.quaternion.slerp(new THREE.Quaternion(...q),k); h.curl=c; h.dirt=d});
+    r.hands.forEach((h,i)=>{const [p,q,c,d]=r.s.k[i]; h.mesh.position.lerp(V(...p),k); h.mesh.quaternion.slerp(new THREE.Quaternion(...q),k); h.f=c; h.dirt=d});
     r.av.update(r.head,r.q,r.hands,dt);
   }
 }
@@ -807,12 +857,22 @@ function readXR(frame){
   if(!view) return false;
   headW.copy(view.transform.position).add(rig.position);
   const o=view.transform.orientation; headQ.set(o.x,o.y,o.z,o.w);
+  spraying=false;
   for(const src of frame.session.inputSources){
     const pose=src.gripSpace&&frame.getPose(src.gripSpace,ref);
     if(!pose) continue;
     const h=hands[src.handedness==='left'?0:1], q=(frame.getPose(src.targetRaySpace,ref)||pose).transform.orientation;
     h.pos.copy(pose.transform.position).add(rig.position); h.mesh.quaternion.set(q.x,q.y,q.z,q.w);
-    h.pad=src.gamepad; const a=!!h.pad?.buttons[4]?.pressed; if(a&&!h.a) poopNow(); h.a=a; h.curl=Math.max(h.pad?.buttons[1]?.value||0,(h.pad?.buttons[0]?.value||0)*.8); track(h); grip(h,!!h.pad?.buttons[1]?.pressed);
+    h.pad=src.gamepad;
+    const down=i=>!!h.pad?.buttons[i]?.pressed, val=i=>h.pad?.buttons[i]?.value||0, a=down(4);
+    if(h.side>0){ // right hand A: tap to poop, hold to spray
+      if(a&&!h.a) h.aAt=now;
+      if(!a&&h.a&&now-h.aAt<HOLD) poopNow();
+      spraying=a&&now-h.aAt>=HOLD;
+    } else if(a&&!h.a) poopNow();
+    h.a=a;
+    [val(0),val(1),a||down(5)?1:0].forEach((v,k)=>h.f[k]+=(v-h.f[k])*.45);
+    track(h); grip(h,down(1));
   }
   return true;
 }
@@ -843,7 +903,8 @@ function desktop(dt){
   vel.x=move.x; vel.z=move.z; if(keys.Space&&grounded) vel.y=4.5;
   headW.copy(camera.position).add(rig.position); headQ.copy(camera.quaternion);
   fall(dt);
-  const h=hands[1]; h.curl=mouse?1:.2;
+  const h=hands[1]; h.f.fill(mouse?1:.15);
+  spraying=!!keys.KeyF&&!!document.pointerLockElement;
   hands[0].mesh.position.set(-.22,-.3,-.3).applyQuaternion(headQ).add(headW); hands[0].mesh.quaternion.copy(headQ);
   h.pos.set(.15,-.15,-.6).applyQuaternion(headQ).add(headW);
   if(rmouse) h.pos.copy(me.belly).add(V(.08*Math.sin(now*7),.07*Math.cos(now*9),0).applyQuaternion(me.turn));
@@ -857,7 +918,7 @@ function desktop(dt){
     if(!L.held&&h.held.holder===h){pullT=0; L.pos.copy(h.pos); L.held=h.held; grab(h.held,L)}
     if(L.held){pullT+=dt; L.pos.set(.15-Math.min(pullT*.25,.45),-.15,-.6).applyQuaternion(headQ).add(headW); L.mesh.position.copy(L.pos)}
   } else if(L.held){release(L.held,V(),L); L.held=null; L.pos.set(0,-9,0)}
-  L.curl=L.held?1:.2;
+  L.f.fill(L.held?1:.15);
 }
 
 const btn=document.getElementById('vr'), ui=document.getElementById('ui');
@@ -872,7 +933,7 @@ btn.onclick=async()=>{
   await renderer.xr.setSession(session);
 };
 renderer.xr.addEventListener('sessionstart',()=>{fresh=true; vel.set(0,0,0)});
-renderer.xr.addEventListener('sessionend',()=>{camera.position.set(0,1,0); camera.rotation.set(0,0,0)});
+renderer.xr.addEventListener('sessionend',()=>{spraying=false; camera.position.set(0,1,0); camera.rotation.set(0,0,0)});
 
 /* ---------- player models ---------- */
 const SKIN={gorilla:['head_02_1','upper_arm_L_04_18','forearm_L_05_17','hand_L_06_16','upper_arm_R_019_36','forearm_R_021_35','hand_R_020_34'],
@@ -884,6 +945,83 @@ const wp=o=>o.getWorldPosition(V()), wq=o=>o.getWorldQuaternion(new THREE.Quater
 const setQ=(o,q)=>{o.quaternion.copy(wq(o.parent).invert().multiply(q)); o.updateWorldMatrix(false,true)};
 const aim=(o,from,to)=>{const p=wp(o); setQ(o,new THREE.Quaternion().setFromUnitVectors(from.sub(p).normalize(),to.clone().sub(p).normalize()).multiply(wq(o)))};
 const FLIP=new THREE.Quaternion().setFromAxisAngle(UP,Math.PI);
+// finger bones per hand: [pointer, "pinky" (the outer finger), thumb]
+const FINGERS={
+gorilla:[['f_index_01_L_08_5 f_index_02_L_09_4 f_index_03_L_010_3','f_middle_01_L_015_14 f_middle_02_L_016_13 f_middle_03_L_017_12','thumb_01_L_011_9 thumb_02_L_012_8 thumb_03_L_013_7'],
+  ['f_index_01_R_00_23 f_index_02_R_023_22 f_index_03_R_024_21','f_middle_01_R_029_32 f_middle_02_R_031_31 f_middle_03_R_030_30','thumb_01_R_025_27 thumb_02_R_026_26 thumb_03_R_027_25']],
+capuchin:[['Bone027_021 Bone028_022 Bone029_023','Bone024_025 Bone025_026 Bone026_027','Bone031_029 Bone032_030'],
+  ['Bone015_06 Bone016_07 Bone017_08','Bone012_010 Bone013_011 Bone014_012','Bone019_014 Bone020_015']],
+bigscary:[['index_1L_25 index_2L_24 index_3L_23','middle_1L_28 middle_2L_27 middle_3L_26','thumb_1L_31 thumb_2L_30 thumb_3L_29'],
+  ['index_1R_14 index_2R_13 index_3R_12','middle_1R_17 middle_2R_16 middle_3R_15','thumb_1R_20 thumb_2R_19 thumb_3R_18']]};
+const BEND={finger:{2:[65,75],3:[55,70,55]},thumb:{2:[40,50],3:[25,35,45]}}; // degrees at each joint when fully pressed
+// Gilla's mesh has fingers but no finger bones, so add them and move the finger vertices onto them
+function rigHand(m,fore,hand){
+  const o=wp(hand), f=o.clone().sub(wp(fore)).normalize(), t=V(0,0,1).projectOnPlane(f).normalize(), n=f.clone().cross(t);
+  const ss=(a,b,x)=>{const k=Math.max(0,Math.min(1,(x-a)/(b-a))); return k*k*(3-2*k)};
+  // joint positions as [along the hand, toward the thumb]
+  const J=[[[.105,.022],[.154,.025]],[[.105,-.028],[.152,-.03]],[[.055,.048],[.088,.068]]];
+  const weigh=(u,v)=>{ // which finger, how far onto it, how far onto its second joint
+    if(v>.036&&u>.035&&(v>.05||u<.09)){const s=(u-.055)*.855+(v-.048)*.519; return [2,ss(-.012,.018,s)*ss(.036,.054,v),ss(.028,.05,s)]}
+    return [v>-.003?0:1,ss(.09,.125,u),ss(.14,.168,u)];
+  };
+  const meshes=[]; m.traverse(x=>{if(x.isSkinnedMesh&&x.skeleton.bones.includes(hand)) meshes.push(x)});
+  const found=meshes.map(mesh=>{
+    const g=mesh.geometry, si=g.attributes.skinIndex, sw=g.attributes.skinWeight, hi=mesh.skeleton.bones.indexOf(hand), list=[];
+    for(let i=0;i<si.count;i++){
+      let w=0; for(let k=0;k<4;k++) if(si.getComponent(i,k)===hi) w+=sw.getComponent(i,k);
+      if(w<.05) continue;
+      const p=mesh.getVertexPosition(i,V()).applyMatrix4(mesh.matrixWorld).sub(o), [fi,w1,w2]=weigh(p.dot(f),p.dot(t));
+      if(w1>0) list.push({i,fi,w,w1,w2,d:p.dot(n)});
+    }
+    return {mesh,list,hi};
+  }).filter(x=>x.list.length);
+  const chains=J.map((pts,fi)=>{
+    const vs=found.flatMap(x=>x.list).filter(v=>v.fi===fi&&v.w1>.5), d=vs.reduce((s,v)=>s+v.d,0)/(vs.length||1);
+    let parent=hand;
+    return pts.map(([u,v])=>{
+      const b=new THREE.Bone(); parent.add(b);
+      b.position.copy(parent.worldToLocal(o.clone().addScaledVector(f,u).addScaledVector(t,v).addScaledVector(n,d)));
+      b.updateWorldMatrix(true,false); parent=b; return b;
+    });
+  });
+  for(const {mesh,list,hi} of found){
+    const g=mesh.geometry, si=g.attributes.skinIndex, sw=g.attributes.skinWeight, sk=mesh.skeleton;
+    const bones=[...sk.bones], inv=[...sk.boneInverses], first=bones.length;
+    for(const chain of chains){
+      let last=inv[hi];
+      for(const b of chain){b.updateMatrix(); last=b.matrix.clone().invert().multiply(last); bones.push(b); inv.push(last)}
+    }
+    const index=new Uint16Array(si.count*4), weight=new Float32Array(si.count*4);
+    for(let i=0;i<si.count;i++) for(let k=0;k<4;k++){index[4*i+k]=si.getComponent(i,k); weight[4*i+k]=sw.getComponent(i,k)}
+    for(const v of list){
+      const mix=new Map();
+      for(let k=0;k<4;k++){const b=index[4*v.i+k], w=weight[4*v.i+k]; if(b!==hi&&w>0) mix.set(b,(mix.get(b)||0)+w)}
+      mix.set(hi,v.w*(1-v.w1)); mix.set(first+2*v.fi,v.w*v.w1*(1-v.w2)); mix.set(first+2*v.fi+1,v.w*v.w1*v.w2);
+      const top=[...mix].sort((a,b)=>b[1]-a[1]).slice(0,4), sum=top.reduce((s,x)=>s+x[1],0)||1;
+      for(let k=0;k<4;k++){index[4*v.i+k]=top[k]?.[0]??0; weight[4*v.i+k]=(top[k]?.[1]??0)/sum}
+    }
+    g.setAttribute('skinIndex',new THREE.BufferAttribute(index,4)); g.setAttribute('skinWeight',new THREE.BufferAttribute(weight,4));
+    mesh.bind(new THREE.Skeleton(bones,inv),mesh.bindMatrix); mesh.updateMatrixWorld(true); // refresh before the other hand is measured
+  }
+  return chains;
+}
+// turns a hand bone so its fingers point where the controller points, with the thumb on top
+function handSetup(m,name,i,fore,hand){
+  const chains=FINGERS[name]?.[i].map(s=>s.split(' ').map(k=>m.getObjectByName(k)))??rigHand(m,fore,hand);
+  const index=wp(chains[0][0]), pinky=wp(chains[1][0]);
+  const f=index.clone().add(pinky).multiplyScalar(.5).sub(wp(hand)).normalize(), t=index.sub(pinky).projectOnPlane(f).normalize(), n=f.clone().cross(t);
+  const palm=n.clone().multiplyScalar(i?-1:1), inv=wq(hand).invert();
+  const model=new THREE.Matrix4().makeBasis(...[f,t,n].map(v=>v.clone().applyQuaternion(inv)));
+  const ctrl=new THREE.Matrix4().makeBasis(V(0,0,-1),V(0,1,0),V(1,0,0));
+  const offset=new THREE.Quaternion().setFromRotationMatrix(ctrl.multiply(model.transpose()));
+  const fingers=chains.map((chain,k)=>chain.map((j,d)=>{
+    const dir=j.children[0]?wp(j.children[0]).sub(wp(j)):wp(j).sub(wp(j.parent));
+    const toward=k===2?palm.clone().sub(t):palm;
+    const axis=dir.cross(toward).normalize().applyQuaternion(wq(j).invert());
+    return {j,rest:j.quaternion.clone(),axis,max:BEND[k===2?'thumb':'finger'][chain.length][d]*Math.PI/180};
+  }));
+  return {offset,fingers};
+}
 function wear(av,name){
   av.want=name; const data=window.GLB?.[name]; if(!data) return;
   new GLTFLoader().parse(Uint8Array.from(atob(data),c=>c.charCodeAt(0)).buffer,'',g=>{
@@ -896,7 +1034,8 @@ function wear(av,name){
     m.updateMatrixWorld(true);
     m.scale.setScalar(.6/(wp(b[0]).distanceTo(wp(b[1]))+wp(b[1]).distanceTo(wp(b[2])))); m.updateMatrixWorld(true);
     const H0=wq(head), off=wp(head), hs=head.scale.clone();
-    const arms=[b.slice(0,3),b.slice(3)].map(([u,f,h])=>({u,f,h,qu:u.quaternion.clone(),qf:f.quaternion.clone(),tip:f.worldToLocal(wp(h)),rel:wq(f).invert().multiply(wq(h))}));
+    const arms=[b.slice(0,3),b.slice(3)].map(([u,f,h],i)=>({u,f,h,qu:u.quaternion.clone(),qf:f.quaternion.clone(),tip:f.worldToLocal(wp(h)),rel:wq(f).invert().multiply(wq(h)),...handSetup(m,name,i,f,h)}));
+    skels.clear(); m.traverse(o=>{if(o.isSkinnedMesh) skels.add(o.skeleton)}); // includes any finger bones just added
     const l1=wp(b[0]).distanceTo(wp(b[1])), l2=wp(b[1]).distanceTo(wp(b[2]));
     if(av.local) head.scale.setScalar(.001); // only the mirror shows your own head
     av.md?.m.removeFromParent(); av.g.add(m); av.key=''; for(const o of av.body) o.visible=false;
@@ -908,9 +1047,16 @@ function wear(av,name){
         for(const a of arms){a.u.quaternion.copy(a.qu); a.f.quaternion.copy(a.qf)}
         m.updateMatrixWorld(true); setQ(head,q.clone().multiply(FLIP).multiply(H0));
       },
-      pose(i,el,wrist){
+      pose(i,el,wrist,ctrl,curl){
         const a=arms[i]; aim(a.u,wp(a.f),el); aim(a.f,a.f.localToWorld(a.tip.clone()),wrist);
-        a.h.parent.updateWorldMatrix(true,false); a.h.position.copy(a.h.parent.worldToLocal(wrist.clone())); setQ(a.h,wq(a.f).multiply(a.rel));
+        const want=ctrl.clone().multiply(a.offset);
+        // the forearm takes half of the wrist roll so the skin doesn't pinch
+        const axis=wrist.clone().sub(el).normalize(), d=want.clone().multiply(wq(a.f).multiply(a.rel).invert());
+        let roll=2*Math.atan2(V(d.x,d.y,d.z).dot(axis),d.w); roll=Math.atan2(Math.sin(roll),Math.cos(roll));
+        setQ(a.f,new THREE.Quaternion().setFromAxisAngle(axis,roll*.5*Math.min(1,(Math.PI-Math.abs(roll))/.6)).multiply(wq(a.f)));
+        a.h.parent.updateWorldMatrix(true,false); a.h.position.copy(a.h.parent.worldToLocal(wrist.clone())); setQ(a.h,want);
+        a.fingers.forEach((chain,k)=>{for(const q of chain) q.j.quaternion.copy(q.rest).multiply(new THREE.Quaternion().setFromAxisAngle(q.axis,q.max*curl[k]))});
+        a.h.updateWorldMatrix(false,true);
       }};
   },e=>{console.error(name,e); say('Could not load the '+name+' model.')});
 }
@@ -1057,7 +1203,7 @@ renderer.setAnimationLoop((ms,frame)=>{
   strings.count=0;
   for(const o of poops) if(o.g.visible){updatePoop(o,dt); if(o.g.visible) drawStretch(o)}
   strings.instanceMatrix.needsUpdate=true;
-  updateGoo(dt); dry(); me.update(headW,headQ,hands,dt); bodyActions(dt); sync(dt); game(dt); looks(); touchPanels();
+  updateGoo(dt); dry(); me.update(headW,headQ,hands,dt); bodyActions(dt); emitSpray(); updateSpray(dt); sync(dt); game(dt); looks(); touchPanels();
   sun.position.set(5,10,3).add(headW); sun.target.position.copy(headW);
   const ear=ac?.listener;
   if(ear?.positionX){
