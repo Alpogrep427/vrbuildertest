@@ -275,15 +275,7 @@ function stroke(hit,from,to,width,load,br,moved,corn){
     if(corn&&rng()<.2){g.globalAlpha=1; g.fillStyle='#e0b030'; g.beginPath(); g.ellipse(x1+R(-w,w)*.7,y1+R(-w,w)*.7,2.4,1.7,R(0,3),0,7); g.fill()}
   });
 }
-function handprint(c,dirt,fwd,side){
-  const f=face(c.b,c.point,c.n), a=Math.atan2(fwd.dot(f.right.clone().applyQuaternion(c.b.q)),fwd.dot(f.up.clone().applyQuaternion(c.b.q)));
-  paint(f,.2,g=>{
-    g.translate(f.u*PPM,-f.v*PPM); g.rotate(a); if(side>0) g.scale(-1,1);
-    g.fillStyle='#4a290c'; g.globalAlpha=Math.min(.85,dirt);
-    const oval=(x,y,rx,ry,t=0)=>{g.beginPath(); g.ellipse(x,y,rx,ry,t,0,7); g.fill()};
-    oval(0,0,11,13); oval(-10,-20,3,7,-.25); oval(-3,-24,3,8); oval(4,-23,3,8,.1); oval(10,-18,2.6,6,.3); oval(16,-2,3.5,7,.9);
-  });
-}
+function handprint(){} // disabled: prints got in the way of drawing
 const runs=[];
 function run(p,n,b){ if(runs.length<8&&Math.abs(n.y)<.5) runs.push({p:p.clone(),last:p.clone(),n:n.clone(),b,t:R(1.5,4),w:R(2,6)}) }
 const mottled=canvasTex(128,128,(g,w,h)=>{g.fillStyle='#5a3514'; g.fillRect(0,0,w,h); speckle(g,w,h,['#3b2008','#74491d','#4a2a0e','#866030','#2a1505'],1500,7,4)});
@@ -1195,8 +1187,8 @@ const PAL=[null,'#ff7a1a','#e5342b','#ffd21f','#3fbf3f','#29c5d6','#2e5bff','#8e
 const ramp=(a,b,x)=>{const k=Math.max(0,Math.min(1,(x-a)/(b-a))); return k*k*(3-2*k)};
 const FUR={
   gorilla:{lightfur:1,darkfur:1},
-  capuchin:{Body:1,stomach:1,Face:(u,v)=>ramp(.88,1.12,Math.hypot((u-.49)/.28,(v-.4)/.37))},
-  bigscary:{FUR_Color:1,Face:(u,v)=>ramp(.9,1.1,Math.min(Math.hypot((u-.49)/.2,(v-.36)/.23),Math.hypot((u-.5)/.26,(v-.68)/.17)))},
+  capuchin:{Body:1},
+  bigscary:{FUR_Color:1},
   gilla:{material_1:(u,v,r,g,b)=>ramp(.05,.2,(g-Math.max(r,b))/(g+1))} // just the green parts
 };
 const GILLA_WHITE='#ececec';
@@ -1215,7 +1207,7 @@ function furPixels(d,w,h,mask,rgb){ // repaint the fur, keeping its light and da
 }
 const tinted=new Map();
 function recolor(key,src,mask,color){
-  key+='|'+color; let t=tinted.get(key); if(t) return t;
+  key+='|'+color; if(tinted.size>24){tinted.forEach(t=>t.dispose()); tinted.clear()} let t=tinted.get(key); if(t) return t;
   const img=src.image, c=document.createElement('canvas'); c.width=img.width; c.height=img.height;
   const g=c.getContext('2d'); g.drawImage(img,0,0);
   const px=g.getImageData(0,0,c.width,c.height);
@@ -1253,7 +1245,7 @@ function looks(){
     const key=c+'|'+sick+'|'+av.md?.name;
     if(av.key===key) continue;
     av.key=key; chunks(av,sick);
-    const model=av.md?.name, color=PAL[c]||(model==='gilla'?GILLA_WHITE:null);
+    const model=av.md?.name, color=/^#[0-9a-f]{6}$/i.test(c)?c:(model==='gilla'?GILLA_WHITE:null);
     for(const t of av.md?.mats||[]){
       const o=t.userData, mask=FUR[model]?.[t.name];
       t.map=sick?null:mask&&color&&o.map?recolor(model+'|'+t.name,o.map,mask,color):o.map;
@@ -1315,7 +1307,7 @@ function panel(x,y,z,ry,W,H,frame,title){
       g.fillStyle='#10240f'; g.fillRect(0,0,W,H); g.fillStyle='#b8ff9a'; g.font='700 34px Fredoka,sans-serif';
       title().forEach((t,i)=>g.fillText(t,W/2,32+i*44,W-20));
       for(const b of p.btns){
-        g.fillStyle=b.col; g.fillRect(b.x,b.y,b.w,b.h);
+        g.fillStyle=typeof b.col==='function'?b.col():b.col; g.fillRect(b.x,b.y,b.w,b.h);
         if(b.on()){g.strokeStyle='#fff'; g.lineWidth=8; g.strokeRect(b.x+4,b.y+4,b.w-8,b.h-8)}
         g.fillStyle='#fff'; g.fillText(typeof b.label==='function'?b.label():b.label,b.x+b.w/2,b.y+b.h/2,b.w-8);
       }
@@ -1325,7 +1317,7 @@ function panel(x,y,z,ry,W,H,frame,title){
   panels.push(p); return p;
 }
 let typed='', naming=null; // naming is the new name while you type it
-const pc=panel(-1.8,.62,-1.2,.98,900,750,leather,()=>[document.getElementById('net').textContent,naming===null?'Join code: '+typed.padEnd(4,'_'):'New name: '+naming+'_']);
+const pc=panel(-1.8,.73,-1.2,.98,900,920,leather,()=>[document.getElementById('net').textContent,naming===null?'Join code: '+typed.padEnd(4,'_'):'New name: '+naming+'_']);
 const type=k=>{ if(naming!==null) naming=(naming+k).slice(0,12); else if(k!==' ') typed=(typed+k).slice(0,4) };
 ['1234567890','QWERTYUIOP','ASDFGHJKL','ZXCVBNM'].forEach((row,j)=>[...row].forEach((k,i)=>pc.add(k,6+i*89+[0,0,44,133][j],104+j*76,84,70,()=>type(k))));
 pc.add('Space',6,410,590,72,()=>type(' '));
@@ -1333,8 +1325,15 @@ pc.add('Delete',602,410,292,72,()=>{ if(naming!==null) naming=naming.slice(0,-1)
 pc.add('Join',6,490,292,85,()=>{if(typed.length===4){initAudio(); connect(typed)}});
 pc.add('Host room',304,490,292,85,()=>{initAudio(); connect()});
 pc.add(()=>naming===null?'Change name':'Save name',602,490,292,85,()=>{ if(naming===null) naming=''; else{setName(naming); nameBox.value=myName; naming=null} },'#2d5a8a');
-PAL.forEach((c,i)=>pc.add(i?'':'Skin',6+i*81,583,76,78,()=>myColor=i,c||'#666',()=>myColor===i));
-['Sandbox','Poop tag','Hot logtato'].forEach((n,v)=>pc.add(n,6+v*223,669,219,76,()=>isHost?setMode(v):send({t:'mode',v}),'#6b3a12',()=>G.m===v));
+const rgb=[0,0,0], setRGB=()=>myColor='#'+rgb.map(v=>v.toString(16).padStart(2,'0')).join('');
+['R','G','B'].forEach((n,j)=>{ const y=583+j*64, col=['#a3261f','#1f7a33','#1f4fa3'][j];
+  pc.add(()=>n+' '+rgb[j],6,y,140,60,()=>{},col);
+  for(let d=0;d<10;d++) pc.add(''+d,150+d*68,y,64,60,()=>{const v=rgb[j]*10+d; rgb[j]=v>255?d:v; setRGB()},col);
+  pc.add('C',832,y,62,60,()=>{rgb[j]=0; setRGB()},'#555');
+});
+pc.add('',6,775,200,60,()=>{},()=>myColor||'#666');
+pc.add('Reset to original fur',212,775,682,60,()=>{rgb.fill(0); myColor=0});
+['Sandbox','Poop tag','Hot logtato'].forEach((n,v)=>pc.add(n,6+v*223,839,219,76,()=>isHost?setMode(v):send({t:'mode',v}),'#6b3a12',()=>G.m===v));
 let mirrorOn=stored('poopMirror')!=='off';
 const mirrorBtn=document.getElementById('mirror'), mirrorLabel=()=>'Mirror: '+(mirrorOn?'on':'off');
 function setMirror(on){ mirrorOn=on; mirror.visible=rim.visible=on; mirrorBtn.textContent=mirrorLabel(); store('poopMirror',on?'on':'off'); panels.forEach(p=>p.draw()) }
