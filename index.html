@@ -1019,9 +1019,9 @@ function track(h){ // throw velocity from a short position history
 function grip(h,down){
   if(down&&!h.grip){
     if(!gun.holder&&gun.g.position.distanceTo(h.pos)<.22) gun.holder=h;
-    else{ h.held=nearest(h.pos); if(h.held) grab(h.held,h); else if(h.prop=props.find(q=>!q.holder&&q.g.position.distanceTo(h.pos)<q.r+.1)) h.prop.holder=h }
+    else{ h.held=nearest(h.pos); if(h.held) grab(h.held,h); else grabProp(h) }
   }
-  if(!down&&h.grip){ if(gun.holder===h) gun.holder=null; if(h.prop){h.prop.v.copy(h.vel); h.prop.thrown=now; h.prop.holder=null; h.prop=null} }
+  if(!down&&h.grip){ if(gun.holder===h) gun.holder=null; letGo(h) }
   if(!down&&h.grip&&h.held){release(h.held,h.vel,h); h.held=null}
   h.grip=down;
 }
@@ -1075,7 +1075,7 @@ addEventListener('mousemove',e=>{
 });
 function desktop(dt){
   const y=camera.rotation.y, fwd=V(-Math.sin(y),0,-Math.cos(y)), side=V(-fwd.z,0,fwd.x);
-  const move=fwd.multiplyScalar(!!keys.KeyW-!!keys.KeyS).addScaledVector(side,!!keys.KeyD-!!keys.KeyA).setLength(3);
+  const move=fwd.multiplyScalar(!!keys.KeyW-!!keys.KeyS).addScaledVector(side,!!keys.KeyD-!!keys.KeyA).setLength(3/(1+.07*(hands[1].prop?PHY[hands[1].prop.type][1]:0)));
   vel.x=move.x; vel.z=move.z; if(keys.Space&&grounded) vel.y=4.5;
   headW.copy(camera.position).add(rig.position); headQ.copy(camera.quaternion);
   fall(dt);
@@ -1083,6 +1083,7 @@ function desktop(dt){
   spraying=!!keys.KeyF&&!!document.pointerLockElement;
   hands[0].mesh.position.set(-.22,-.3,-.3).applyQuaternion(headQ).add(headW); hands[0].mesh.quaternion.copy(headQ);
   h.pos.set(.15,-.15,-.6).applyQuaternion(headQ).add(headW);
+  if(h.prop&&h.ray) h.pos.set(0,0,-h.ray).applyQuaternion(headQ).add(headW); else if(mouse&&!h.grip&&!nearest(h.pos)) rayGrab(h);
   if(rmouse) h.pos.copy(me.belly).add(V(.08*Math.sin(now*7),.07*Math.cos(now*9),0).applyQuaternion(me.turn));
   if(now<slapUntil) h.pos.copy(me.belly);
   h.mesh.position.copy(h.pos); h.mesh.quaternion.copy(headQ);
@@ -1458,8 +1459,8 @@ const flat=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z), fwd=n=>V(-Math.sin(n.yaw),0,-Math
 function walk(n,to,sp,dt){ const t=Math.atan2(n.pos.x-to.x,n.pos.z-to.z)-n.yaw; n.yaw+=Math.atan2(Math.sin(t),Math.cos(t))*Math.min(1,7*dt); if(!sp) return false;
   if(cast(V(n.pos.x,n.pos.y+.3,n.pos.z),.12,fwd(n).multiplyScalar(.35))) n.yaw+=5*dt; else n.pos.addScaledVector(fwd(n),sp*dt); return true }
 function toss(n,q,t){ const d=headW.clone().sub(q.g.position).divideScalar(t); d.y+=grav()*t/2; q.holder=null; q.sleep=false; q.v.copy(d.clampLength(0,9)); q.w=V(R(-5,5),R(-5,5),R(-5,5)); q.by=n.id; q.byT=q.thrown=now; play('throw',q.g.position) }
-function struck(n,q){ if(q.by===n.id&&now-q.byT<.7) return;
-  if((n.love||0)>=0&&(q.type==='ball'||q.type==='balloon')){ if(now<(n.pc||0)) return; n.pc=now+1; n.love+=.4; talk(n,'catch'); show(n,'cheer',1); return toss(n,q,.9) }
+function struck(n,q){ if(now<(n.smack||0)) return; n.smack=now+.35; if(q.by===n.id&&now-q.byT<.7) return;
+  if((n.love||0)>=0&&!q.grips?.length&&(q.type==='ball'||q.type==='balloon')){ if(now<(n.pc||0)) return; n.pc=now+1; n.love+=.4; talk(n,'catch'); show(n,'cheer',1); return toss(n,q,.9) }
   hurt(n.id); if(n.down<=0) talk(n,q.type); n.kv=q.v.clone().setY(0).multiplyScalar(Math.min(1,PHY[q.type][1]*.2)); n.wob=.4 }
 function brain(n,dt){
   n.love??=0; n.gt=(n.gt||0)-dt; if(n.replyAt&&now>n.replyAt){n.replyAt=0; talk(n,'answer')}
@@ -1497,14 +1498,14 @@ function act(n,k){ n.love??=0; n.memory=k; n.task=null; n.flee=0;
 const KEYS={Digit1:'compliment',Digit2:'insult',Digit3:'joke',Digit4:'dance',Digit5:'pet'};
 addEventListener('keydown',e=>{ const k=KEYS[e.code]; if(!k||e.repeat) return; const f=V(0,0,-1).applyQuaternion(headQ);
   const n=npcs.find(n=>{const d=n.av.vols[0].a.clone().sub(headW), l=d.length(); return l<(k==='pet'?1.4:3.5)&&d.normalize().dot(f)>.7}); if(n) act(n,k) });
-document.body.insertAdjacentHTML('beforeend','<div style="position:fixed;bottom:8px;width:100%;text-align:center;font:600 13px sans-serif;color:#fff;text-shadow:0 1px 3px #000;pointer-events:none">Look at an NPC: 1 compliment, 2 insult, 3 joke, 4 dance, 5 pet, V punch. N next map</div>');
+document.body.insertAdjacentHTML('beforeend','<div style="position:fixed;bottom:8px;width:100%;text-align:center;font:600 13px sans-serif;color:#fff;text-shadow:0 1px 3px #000;pointer-events:none">Look at an NPC: 1 compliment, 2 insult, 3 joke, 4 dance, 5 pet, V punch. N next map. Hold click to carry, scroll to push or pull</div>');
 // punching
 function punch(n,dir){ if(now<n.pc) return; n.pc=now+.45; n.kv=dir.clone().setY(0).normalize().multiplyScalar(4); n.wob=.6; play('slap',n.av.vols[0].a,1); play('wood',n.av.vols[0].a,.7);
   n.memory='punch'; if(!peer||isHost){ hurt(n.id); if(n.down<=0) talk(n,'punch') } else send({t:'hurt',id:n.id}) }
 addEventListener('keydown',e=>{ if(e.repeat) return; if(e.code==='KeyN') nextMap(); if(e.code!=='KeyV') return;
   const f=V(0,0,-1).applyQuaternion(headQ), n=npcs.find(n=>{const d=n.av.vols[0].a.clone().sub(headW); return d.length()<1.9&&d.normalize().dot(f)>.7}); if(n) punch(n,f) });
 // objects and physics: [radius, mass, bounce]
-const PHY={crate:[.16,2,.25],barrel:[.18,3,.3],ball:[.16,.5,.82],banana:[.06,.3,.2],cone:[.16,1,.3],duck:[.11,.4,.55],tire:[.17,2.5,.65],pillow:[.15,.4,.05],bucket:[.14,.8,.35],melon:[.15,2,.15],anvil:[.16,12,.08],balloon:[.16,.1,.8]};
+const PHY={crate:[.16,4,.25],barrel:[.18,8,.3],ball:[.16,.5,.82],banana:[.06,.2,.2],cone:[.16,1.5,.3],duck:[.11,.3,.55],tire:[.17,6,.5],pillow:[.15,.6,.05],bucket:[.14,1.5,.35],melon:[.15,3.5,.15],anvil:[.16,13,.08],balloon:[.16,.1,.8]};
 const grav=()=>mapN===1?2.5:9.8;
 const grid=(x,y,z,o=0)=>{const a=[]; for(const i of[-1,0,1]) for(const j of[-1,0,1]) for(const k of[-1,0,1]) if(i||j||k) a.push([i*x,j*y+o,k*z]); return a};
 const hoop=(r,y,up)=>Array.from({length:10},(_,i)=>{const a=i*.6283, c=Math.cos(a)*r, d=Math.sin(a)*r; return up?[c,d,y]:[c,y,d]});
@@ -1520,9 +1521,11 @@ const pq=new THREE.Quaternion();
 function near(q,x,n){ const B=BODY[q.type]; if(B.ball){ n.copy(x).sub(q.g.position); const l=n.length()||1e-5; n.divideScalar(l); return l-B.R }
   const o=q.sb||={p:V(),q:q.g.quaternion,iq:new THREE.Quaternion(),h:B.h,nh:B.nh}; o.p.copy(B.c).applyQuaternion(o.q).add(q.g.position); o.iq.copy(o.q).invert(); return sd(o,x,n) }
 function physics(dt){
-  if(peer&&!isHost){ for(const q of props) if(q.holder) q.g.position.copy(q.holder.pos); return }
+  if(peer&&!isHost){ for(const q of props) if(q.grips?.length){ const k=q.grips[0]; q.g.quaternion.copy(k.mesh.quaternion).multiply(k.hold.rel); q.g.position.copy(gripPos(k)).sub(k.hold.at.clone().applyQuaternion(q.g.quaternion)) } return }
   const live=[];
-  for(const q of props){ q.w||=V(); if(!!q.holder!==!!q.was){ q.was=!!q.holder; for(const o of props) o.sleep=false } if(q.holder){ q.v.copy(q.g.position).negate().add(q.holder.pos).divideScalar(dt||1).clampLength(0,6); q.g.position.copy(q.holder.pos); q.g.quaternion.copy(q.holder.mesh.quaternion); q.w.set(0,0,0); q.sleep=false } else if(now-q.far>.25) live.push(q) }
+  for(const q of props){ q.w||=V(); if(!!q.holder!==!!q.was){ q.was=!!q.holder; for(const o of props) o.sleep=false } if(q.holder&&!q.grips?.length){ q.v.copy(q.g.position).negate().add(q.holder.pos).divideScalar(dt||1).clampLength(0,6); q.g.position.copy(q.holder.pos); q.g.quaternion.copy(q.holder.mesh.quaternion); q.w.set(0,0,0); q.sleep=false } else if(q.holder||now-q.far>.25){ live.push(q)
+      for(const k of q.grips||[]){ const g=k.hold, t=gripPos(k); g.tv=g.t?t.clone().sub(g.t).divideScalar(dt||1).clampLength(0,8):V(); g.t=t;
+        if(g.at.clone().applyQuaternion(q.g.quaternion).add(q.g.position).distanceTo(t)>.65){ buzz(k,1,80); letGo(k) } } } }
   const balls=[]; for(const h of hands) if(!h.held&&!h.prop&&h!==gun.holder) balls.push({p:h.pos,r:.05,v:h.vel,hand:1});
   for(const y of[-.25,-.55]) balls.push({p:headW.clone().add(V(0,y,0)),r:.17,v:vel,me:1});
   for(const n of npcs) balls.push({p:n.av.vols[1].a,r:.2,v:n.kv||V(),n});
@@ -1531,19 +1534,19 @@ function physics(dt){
   for(let step=0;step<steps;step++){
     const C=[], x=V(), n=V();
     const add=(a,b,pt,nn,depth,bv)=>{ const c={a,b,n:nn.clone(),depth,j:0,ra:pt.clone().sub(a.g.position),rb:b&&pt.clone().sub(b.g.position),bv,bounce:0};
-      const vn=a.v.clone().add(a.w.clone().cross(c.ra)).sub(b?b.v:bv||V()).dot(c.n); if(vn<-1.2) c.bounce=-vn*PHY[a.type][2]; if(vn<-1.8&&now>(a.thud||0)){a.thud=now+.15; play('wood',pt,Math.min(1,-vn/6))} C.push(c) };
+      const vn=a.v.clone().add(a.w.clone().cross(c.ra)).sub(b?b.v:bv||V()).dot(c.n); if(vn<-1.2) c.bounce=-vn*PHY[a.type][2]; if(vn<-1.8&&now>(a.thud||0)){a.thud=now+.15; play('wood',pt,Math.min(1,-vn*(1+PHY[a.type][1])/18))} C.push(c) };
     for(const q of live){ if(q.sleep) continue; const B=BODY[q.type], p=q.g.position;
-      q.v.y-=grav()*(q.type==='balloon'?.08:1)*h; p.addScaledVector(q.v,h);
+      q.v.y-=grav()*(q.type==='balloon'?.08:1)*h; if(q.grips?.length) drive(q,h); p.addScaledVector(q.v,h);
       const a=q.w.length(); if(a>1e-4) q.g.quaternion.premultiply(pq.setFromAxisAngle(x.copy(q.w).divideScalar(a),a*h));
       for(const L of B.pts){ const pt=L.clone().applyQuaternion(q.g.quaternion).add(p); for(const b of q.near){ if(pt.distanceToSquared(b.p)>(b.rad+B.pr)**2) continue; const d=sd(b,pt,n)-B.pr; if(d<0) add(q,null,pt.addScaledVector(n,-B.pr),n,-d) } } }
     for(let i=0;i<props.length;i++) for(let j=i+1;j<props.length;j++){ const A=props[i], B=props[j];
-      if(((A.sleep||A.holder)&&(B.sleep||B.holder))||A.g.position.distanceTo(B.g.position)>BODY[A.type].R+BODY[B.type].R) continue;
-      for(const [a,b] of [[A,B],[B,A]]){ if(a.holder) continue; const S=BODY[a.type]; for(const L of S.pts){ const pt=L.clone().applyQuaternion(a.g.quaternion).add(a.g.position), d=near(b,pt,n)-S.pr;
-        if(d<0){ if(b.v.lengthSq()>.04) a.sleep=false; if(a.v.lengthSq()>.04) b.sleep=false; add(a,b,pt.addScaledVector(n,-S.pr),n,-d*.5) } } } }
-    for(const q of live) for(const k of balls){ if(q.g.position.distanceTo(k.p)>BODY[q.type].R+k.r) continue; const d=near(q,k.p,n)-k.r; if(d>=0) continue;
-      n.negate(); const hard=k.v.clone().sub(q.v).dot(n); q.sleep=false; if(k.n&&hard>1.4) struck(k.n,q); if(k.me&&q.by&&hard>2){ vel.addScaledVector(n,-PHY[q.type][1]*.8-1); const t=npcs.find(m=>m.id===q.by); if(t) talk(t,'gotcha'); q.by=null; play('slap',k.p,1) }
-      add(q,null,k.p.clone().addScaledVector(n,k.r),n,-d,k.v) }
-    const inv=q=>!q||q.sleep||q.holder?0:1/PHY[q.type][1], I=(q,m)=>m/(BODY[q?.type]?.k*BODY[q?.type]?.R**2||1);
+      if((fixed(A)&&fixed(B))||A.g.position.distanceTo(B.g.position)>BODY[A.type].R+BODY[B.type].R) continue;
+      for(const [a,b] of [[A,B],[B,A]]){ if(a.holder&&!a.grips?.length) continue; const S=BODY[a.type]; for(const L of S.pts){ const pt=L.clone().applyQuaternion(a.g.quaternion).add(a.g.position), d=near(b,pt,n)-S.pr;
+        if(d<0){ if(b.v.lengthSq()>.04||b.grips?.length) a.sleep=false; if(a.v.lengthSq()>.04||a.grips?.length) b.sleep=false; add(a,b,pt.addScaledVector(n,-S.pr),n,-d*.5) } } } }
+    for(const q of live) for(const k of balls){ if(k.me&&q.grips?.length) continue; if(q.g.position.distanceTo(k.p)>BODY[q.type].R+k.r) continue; const d=near(q,k.p,n)-k.r; if(d>=0) continue;
+      n.negate(); const hard=k.v.clone().sub(q.v).dot(n); q.sleep=false; if(k.n&&hard>1.4) struck(k.n,q); if(k.me&&q.by&&hard>2){ vel.addScaledVector(n,-Math.min(5,PHY[q.type][1]*.5+1)); const t=npcs.find(m=>m.id===q.by); if(t) talk(t,'gotcha'); q.by=null; play('slap',k.p,1) }
+      const soft=k.hand||k.me?Math.min(1,2/PHY[q.type][1]):1; add(q,null,k.p.clone().addScaledVector(n,k.r),n,-d*soft,k.v.clone().multiplyScalar(soft)) } // heavy things barely budge when shoved
+    const inv=q=>!q||fixed(q)?0:1/PHY[q.type][1], I=(q,m)=>m/(BODY[q?.type]?.k*BODY[q?.type]?.R**2||1);
     for(let it=0;it<5;it++) for(const c of C){ const {a,b}=c, ma=inv(a), mb=inv(b), ia=I(a,ma), ib=b?I(b,mb):0; if(!ma) continue;
       const rel=()=>{const r=a.w.clone().cross(c.ra).add(a.v); return b?r.sub(b.w.clone().cross(c.rb)).sub(b.v):c.bv?r.sub(c.bv):r};
       const den=d=>ma+mb+c.ra.clone().cross(d).lengthSq()*ia+(b?c.rb.clone().cross(d).lengthSq()*ib:0);
@@ -1552,11 +1555,40 @@ function physics(dt){
       const t=rel().projectOnPlane(c.n), sp=t.length(); if(sp>1e-5){ t.divideScalar(sp); push(t.clone().multiplyScalar(-Math.min(sp/den(t),.8*c.j))) } }
     const fix=new Map();
     for(const c of C){ const f=fix.get(c.a)||V(), need=c.depth*.7-f.dot(c.n); if(need>0) f.addScaledVector(c.n,need); fix.set(c.a,f) }
-    for(const [q,f] of fix){ if(q.sleep||q.holder) continue; q.g.position.add(f); const B=BODY[q.type]; q.w.multiplyScalar(Math.max(0,1-B.roll*h)); if(B.ball) q.v.multiplyScalar(1-B.roll*.25*h);
-      q.still=q.v.length()<.1&&q.w.length()<.9?(q.still||0)+h:0; if(q.still>.35){ q.sleep=true; q.v.set(0,0,0); q.w.set(0,0,0) } }
+    for(const [q,f] of fix){ if(fixed(q)) continue; q.g.position.add(f); const B=BODY[q.type]; q.w.multiplyScalar(Math.max(0,1-B.roll*h)); if(B.ball) q.v.multiplyScalar(1-B.roll*.25*h);
+      q.still=!q.grips?.length&&q.v.length()<.1&&q.w.length()<.9?(q.still||0)+h:0; if(q.still>.35){ q.sleep=true; q.v.set(0,0,0); q.w.set(0,0,0) } }
   }
+  for(const q of live) for(const k of q.grips||[]){ const g=k.hold; k.mesh.position.copy(g.at).applyQuaternion(q.g.quaternion).add(q.g.position).sub(g.off.clone().applyQuaternion(k.mesh.quaternion)) }
   for(const q of live) if(q.type==='balloon') q.v.multiplyScalar(1-1.5*dt);
 }
+const fixed=q=>q.sleep||(q.holder&&!q.grips?.length);
+const gripPos=k=>k.hold.off.clone().applyQuaternion(k.mesh.quaternion).add(k.pos);
+function grabProp(k){
+  const n=V(); let q, best=.09; for(const o of props){ const d=near(o,k.pos,n); if(d<best){best=d; q=o} }
+  if(!q) return;
+  const pt=k.pos.clone(), d=near(q,k.pos,n); pt.addScaledVector(n,-Math.max(0,d));
+  const inv=k.mesh.quaternion.clone().invert(); if(q.holder&&q.holder===q.nh) q.holder=null; // snatched from an NPC
+  (q.grips||=[]).push(k); q.holder=q.grips[0]; q.sleep=false; q.by=null; k.prop=q;
+  k.hold={at:pt.clone().sub(q.g.position).applyQuaternion(q.g.quaternion.clone().invert()), off:pt.sub(k.pos).applyQuaternion(inv), rel:inv.clone().multiply(q.g.quaternion)};
+  play('grab',k.pos); buzz(k,Math.min(1,.2+PHY[q.type][1]/10),60);
+}
+function letGo(k){ const q=k.prop; if(!q) return; k.prop=k.hold=null; k.ray=0;
+  q.grips=(q.grips||[]).filter(g=>g!==k); q.holder=q.grips[0]||null; if(q.holder) return;
+  q.thrown=now; if(!renderer.xr.isPresenting) q.v.copy(k.vel).multiplyScalar(Math.min(1,1.6/PHY[q.type][1])); play('throw',q.g.position) }
+// your arms: a limited pull on the grabbed point, and a limited twist toward your wrist
+function drive(q,h){
+  const B=BODY[q.type], m=PHY[q.type][1], I=m*B.k*B.R*B.R, vr=renderer.xr.isPresenting, F=vr?75:150, T=vr?3:6;
+  for(const k of q.grips){ const g=k.hold; if(!g.t) continue;
+    const e=k.mesh.quaternion.clone().multiply(g.rel).multiply(q.g.quaternion.clone().invert()), w=V(e.x,e.y,e.z).multiplyScalar(e.w<0?-24:24);
+    q.w.add(w.sub(q.w).multiplyScalar(I).clampLength(0,T*h).divideScalar(I));
+    const r=g.at.clone().applyQuaternion(q.g.quaternion), dv=g.t.clone().sub(q.g.position).sub(r).multiplyScalar(18).add(g.tv).sub(q.v).sub(q.w.clone().cross(r)), l=dv.length(); if(l<1e-5) continue;
+    dv.divideScalar(l); const J=dv.multiplyScalar(Math.min(F*h, l/(1/m+r.clone().cross(dv).lengthSq()/I)));
+    q.v.addScaledVector(J,1/m); q.w.addScaledVector(r.clone().cross(J),1/I) }
+}
+function rayGrab(k){ const f=V(0,0,-1).applyQuaternion(headQ), x=V(), n=V(); let best=2.4;
+  for(const q of props){ let t=0; for(let i=0;i<40&&t<best;i++){ const d=near(q,x.copy(headW).addScaledVector(f,t),n); if(d<.012){ best=t; break } t+=Math.max(d,.01) } }
+  if(best<2.4){ k.ray=best; k.pos.copy(headW).addScaledVector(f,best) } }
+addEventListener('wheel',e=>{ const k=hands[1]; if(k.ray) k.ray=Math.max(.35,Math.min(2.2,k.ray-e.deltaY*.001)) });
 // three extra maps, far apart so fog hides them from each other
 let mapN=0; const MAPX=[0,200,320,440], seen={};
 { const keep=rng; rng=lcg(11);
